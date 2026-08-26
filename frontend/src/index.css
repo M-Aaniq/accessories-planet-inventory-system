@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-darkest: #07090f;
+  --color-brand-dark: #121824;
+  --color-brand-cyan: #00d4ff;
+  --color-brand-silver: #a0aab8;
+  --color-brand-light: #f8f9fa;
+}
+
+@layer base {
+  body {
+    @apply bg-brand-darkest text-brand-light;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+}
+
+@layer utilities {
+  .glass-panel {
+    @apply bg-brand-dark/60 backdrop-blur-xl border border-brand-cyan/20 shadow-[0_0_15px_rgba(0,212,255,0.05)] rounded-2xl;
+  }
+  
+  .glass-input {
+    @apply bg-brand-darkest/50 backdrop-blur-md border border-brand-cyan/30 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-brand-cyan/50 focus:border-brand-cyan focus:shadow-[0_0_10px_rgba(0,212,255,0.2)] text-brand-light placeholder-brand-silver/50 transition-all;
+  }
+  
+  .btn-primary {
+    @apply bg-brand-cyan/10 text-brand-cyan border border-brand-cyan/50 px-6 py-2 rounded-lg hover:bg-brand-cyan hover:text-brand-darkest transition-all duration-300 shadow-[0_0_10px_rgba(0,212,255,0.2)] hover:shadow-[0_0_20px_rgba(0,212,255,0.5)] font-semibold tracking-wide;
+  }
+  
+  .btn-secondary {
+    @apply bg-brand-dark/80 text-brand-silver border border-brand-silver/20 px-6 py-2 rounded-lg hover:bg-brand-silver/10 hover:text-brand-light hover:border-brand-silver/50 transition-all duration-300;
+  }
+}

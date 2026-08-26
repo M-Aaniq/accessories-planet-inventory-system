@@ -1,0 +1,518 @@
+import React, { useState, useMemo } from 'react';
+import type { Accessory, Category, Transaction } from '../types';
+import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle } from 'lucide-react';
+
+interface SoldHistoryProps {
+  accessories: Accessory[];
+  categories: Category[];
+  transactions: Transaction[];
+  onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
+}
+
+interface EditState {
+  txId: string;
+  quantity: string;
+  price: string;
+  customerName: string;
+}
+
+export const SoldHistory: React.FC<SoldHistoryProps> = ({
+  accessories,
+  categories,
+  transactions,
+  onEditTransaction,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterCustomer, setFilterCustomer] = useState('');
+  const [filterCategory, setFilterCategory] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [editState, setEditState] = useState<EditState | null>(null);
+
+  // Only sale transactions, sorted newest first
+  const salesOnly = useMemo(() =>
+    transactions
+      .filter(tx => tx.type === 'sale')
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+    [transactions]
+  );
+
+  // All unique customer names for suggestions
+  const customerNames = useMemo(() => {
+    const names = salesOnly
+      .map(tx => tx.customerName)
+      .filter((n): n is string => !!n && n.trim() !== '');
+    return [...new Set(names)].sort();
+  }, [salesOnly]);
+
+  // Apply filters
+  const filteredSales = useMemo(() => {
+    return salesOnly.filter(tx => {
+      const item = accessories.find(a => a.id === tx.accessoryId);
+
+      const matchesSearch =
+        !searchQuery ||
+        item?.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        tx.customerName?.toLowerCase().includes(searchQuery.toLowerCase());
+
+      const matchesCustomer =
+        !filterCustomer ||
+        tx.customerName?.toLowerCase().includes(filterCustomer.toLowerCase());
+
+      const matchesCategory =
+        filterCategory === 'all' || item?.categoryId === filterCategory;
+
+      const txDate = new Date(tx.date);
+      const matchesFrom = !dateFrom || txDate >= new Date(dateFrom);
+      const matchesTo = !dateTo || txDate <= new Date(dateTo + 'T23:59:59');
+
+      return matchesSearch && matchesCustomer && matchesCategory && matchesFrom && matchesTo;
+    });
+  }, [salesOnly, searchQuery, filterCustomer, filterCategory, dateFrom, dateTo, accessories, categories]);
+
+  // Summary stats from filtered results
+  const totalRevenue = filteredSales.reduce((sum, tx) => sum + (tx.quantity * (tx.price || 0)), 0);
+  const totalUnitsSold = filteredSales.reduce((sum, tx) => sum + tx.quantity, 0);
+  const totalCogs = filteredSales.reduce((sum, tx) => {
+    const item = accessories.find(a => a.id === tx.accessoryId);
+    return sum + (tx.quantity * (item?.purchasePrice || 0));
+  }, 0);
+  const totalProfit = totalRevenue - totalCogs;
+
+  const hasFilters = searchQuery || filterCustomer || filterCategory !== 'all' || dateFrom || dateTo;
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterCustomer('');
+    setFilterCategory('all');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  const openEdit = (tx: Transaction) => {
+    setEditState({
+      txId: tx.id,
+      quantity: tx.quantity.toString(),
+      price: (tx.price || 0).toFixed(2),
+      customerName: tx.customerName || '',
+    });
+  };
+
+  const closeEdit = () => setEditState(null);
+
+  const submitEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editState || !onEditTransaction) return;
+    onEditTransaction(
+      editState.txId,
+      parseInt(editState.quantity, 10),
+      parseFloat(editState.price),
+      editState.customerName.trim() || undefined
+    );
+    setEditState(null);
+  };
+
+  // Get the tx being edited (for the preview panel in modal)
+  const editingTx = editState ? transactions.find(t => t.id === editState.txId) : null;
+  const editingItem = editingTx ? accessories.find(a => a.id === editingTx.accessoryId) : null;
+
+  // Live preview calculation inside modal
+  const editPreviewQty = parseInt(editState?.quantity || '0', 10) || 0;
+  const editPreviewPrice = parseFloat(editState?.price || '0') || 0;
+  const editPreviewTotal = editPreviewQty * editPreviewPrice;
+  const editPreviewCost = editPreviewQty * (editingItem?.purchasePrice || 0);
+  const editPreviewProfit = editPreviewTotal - editPreviewCost;
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+
+      {/* Header */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div>
+          <h2 className="text-3xl font-light text-brand-light tracking-wide">Sold History</h2>
+          <p className="text-sm text-brand-silver mt-1">Complete record of all sales with customer details</p>
+        </div>
+        {hasFilters && (
+          <button
+            onClick={clearFilters}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition-all text-sm"
+          >
+            <X size={14} /> Clear Filters
+          </button>
+        )}
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
+          <p className="text-xs text-brand-silver mb-1">Total Revenue</p>
+          <p className="text-xl font-bold text-brand-light">PKR {totalRevenue.toFixed(2)}</p>
+          <p className="text-xs text-brand-cyan/70 mt-1">From {filteredSales.length} sale{filteredSales.length !== 1 ? 's' : ''}</p>
+        </div>
+        <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
+          <p className="text-xs text-brand-silver mb-1">Net Profit</p>
+          <p className={`text-xl font-bold ${totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+            PKR {totalProfit.toFixed(2)}
+          </p>
+          <p className="text-xs text-brand-silver/70 mt-1">Revenue − Cost</p>
+        </div>
+        <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
+          <p className="text-xs text-brand-silver mb-1">Units Sold</p>
+          <p className="text-xl font-bold text-brand-light">{totalUnitsSold}</p>
+          <p className="text-xs text-brand-silver/70 mt-1">Total pieces</p>
+        </div>
+        <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
+          <p className="text-xs text-brand-silver mb-1">Unique Customers</p>
+          <p className="text-xl font-bold text-brand-light">
+            {new Set(filteredSales.map(tx => tx.customerName || 'Walk-in')).size}
+          </p>
+          <p className="text-xs text-brand-silver/70 mt-1">Named + walk-in</p>
+        </div>
+      </div>
+
+      {/* Filters Bar */}
+      <div className="bg-brand-darkest/60 border border-brand-cyan/10 p-4 rounded-2xl backdrop-blur-md space-y-3">
+        <div className="flex items-center gap-2 text-brand-silver text-sm mb-1">
+          <Filter size={14} />
+          <span>Filters</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Search */}
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-cyan/50" size={16} />
+            <input
+              type="text"
+              placeholder="Search item or customer..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="glass-input w-full pl-9 text-sm"
+            />
+          </div>
+
+          {/* Customer filter */}
+          <div className="relative">
+            <User className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-cyan/50" size={16} />
+            <input
+              type="text"
+              list="customer-list"
+              placeholder="Filter by customer..."
+              value={filterCustomer}
+              onChange={e => setFilterCustomer(e.target.value)}
+              className="glass-input w-full pl-9 text-sm"
+            />
+            <datalist id="customer-list">
+              {customerNames.map(name => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </div>
+
+          {/* Category */}
+          <select
+            value={filterCategory}
+            onChange={e => setFilterCategory(e.target.value)}
+            className="glass-input w-full text-brand-light bg-brand-darkest appearance-none text-sm"
+          >
+            <option value="all" className="bg-brand-dark">All Categories</option>
+            {categories.map(cat => (
+              <option key={cat.id} value={cat.id} className="bg-brand-dark">{cat.name}</option>
+            ))}
+          </select>
+
+          {/* Date Range */}
+          <div className="flex gap-2">
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={e => setDateFrom(e.target.value)}
+              className="glass-input w-full text-sm text-brand-silver"
+              title="From date"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={e => setDateTo(e.target.value)}
+              className="glass-input w-full text-sm text-brand-silver"
+              title="To date"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Sales Table */}
+      <div className="glass-panel overflow-hidden">
+        <div className="overflow-x-auto">
+          {filteredSales.length > 0 ? (
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-brand-darkest/80 border-b border-brand-cyan/20">
+                  <th className="p-4 text-brand-silver font-medium text-sm">
+                    <div className="flex items-center gap-2"><Calendar size={14} /> Date & Time</div>
+                  </th>
+                  <th className="p-4 text-brand-silver font-medium text-sm">Item Name</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm">Category</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm">
+                    <div className="flex items-center gap-2"><User size={14} /> Customer</div>
+                  </th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-center">Qty</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-right">Rate</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-right">Total Sale</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-right">Profit</th>
+                  {onEditTransaction && (
+                    <th className="p-4 text-brand-silver font-medium text-sm text-center">Edit</th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSales.map((tx, idx) => {
+                  const item = accessories.find(a => a.id === tx.accessoryId);
+                  const cat = item ? categories.find(c => c.id === item.categoryId) : undefined;
+                  const totalSale = tx.quantity * (tx.price || 0);
+                  const cost = tx.quantity * (item?.purchasePrice || 0);
+                  const profit = totalSale - cost;
+                  const isBeingEdited = editState?.txId === tx.id;
+
+                  return (
+                    <tr
+                      key={tx.id}
+                      className={`border-b border-white/5 transition-colors ${
+                        isBeingEdited
+                          ? 'bg-brand-cyan/10 border-brand-cyan/30'
+                          : idx % 2 === 0
+                          ? 'hover:bg-brand-cyan/5'
+                          : 'bg-white/[0.02] hover:bg-brand-cyan/5'
+                      }`}
+                    >
+                      <td className="p-4">
+                        <p className="text-brand-light text-sm font-medium">
+                          {new Date(tx.date).toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        </p>
+                        <p className="text-brand-silver text-xs mt-0.5">
+                          {new Date(tx.date).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 rounded-lg bg-brand-dark/50 border border-brand-silver/20">
+                            <TrendingDown size={13} className="text-brand-silver" />
+                          </div>
+                          <span className="text-brand-light font-medium text-sm">
+                            {item?.name || <span className="text-red-400 italic">Deleted Item</span>}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <span className="px-2 py-1 bg-brand-cyan/10 text-brand-cyan border border-brand-cyan/20 rounded-lg text-xs font-medium">
+                          {cat?.name || '—'}
+                        </span>
+                      </td>
+                      <td className="p-4">
+                        {tx.customerName ? (
+                          <div className="flex items-center gap-2">
+                            <div className="w-7 h-7 rounded-full bg-brand-cyan/20 border border-brand-cyan/30 flex items-center justify-center flex-shrink-0">
+                              <span className="text-brand-cyan text-xs font-bold">
+                                {tx.customerName.charAt(0).toUpperCase()}
+                              </span>
+                            </div>
+                            <span className="text-brand-light text-sm">{tx.customerName}</span>
+                          </div>
+                        ) : (
+                          <span className="text-brand-silver/50 text-sm italic">Walk-in</span>
+                        )}
+                      </td>
+                      <td className="p-4 text-center">
+                        <span className="px-3 py-1 rounded-lg bg-brand-darkest border border-white/10 text-brand-light text-sm font-bold">
+                          {tx.quantity}
+                        </span>
+                      </td>
+                      <td className="p-4 text-right text-brand-silver text-sm">
+                        PKR {(tx.price || 0).toFixed(2)}
+                      </td>
+                      <td className="p-4 text-right">
+                        <span className="text-brand-light font-semibold text-sm">
+                          PKR {totalSale.toFixed(2)}
+                        </span>
+                      </td>
+                      <td className="p-4 text-right">
+                        <span className={`font-semibold text-sm ${profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          {profit >= 0 ? '+' : ''}PKR {profit.toFixed(2)}
+                        </span>
+                      </td>
+                      {onEditTransaction && (
+                        <td className="p-4 text-center">
+                          <button
+                            onClick={() => openEdit(tx)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                              isBeingEdited
+                                ? 'bg-brand-cyan/30 text-brand-cyan border border-brand-cyan/50 shadow-[0_0_8px_rgba(0,212,255,0.3)]'
+                                : 'bg-brand-dark/60 border border-brand-cyan/20 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/50'
+                            }`}
+                            title="Edit this sale record"
+                          >
+                            <Edit2 size={12} />
+                            {isBeingEdited ? 'Editing…' : 'Edit'}
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {/* Totals Footer */}
+              <tfoot>
+                <tr className="bg-brand-darkest/80 border-t-2 border-brand-cyan/30">
+                  <td colSpan={4} className="p-4 text-brand-silver font-medium text-sm">
+                    Showing {filteredSales.length} sale{filteredSales.length !== 1 ? 's' : ''}
+                    {hasFilters ? ' (filtered)' : ''}
+                  </td>
+                  <td className="p-4 text-center text-brand-light font-bold text-sm">{totalUnitsSold}</td>
+                  <td className="p-4" />
+                  <td className="p-4 text-right text-brand-light font-bold text-sm">PKR {totalRevenue.toFixed(2)}</td>
+                  <td className={`p-4 text-right font-bold text-sm ${totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {totalProfit >= 0 ? '+' : ''}PKR {totalProfit.toFixed(2)}
+                  </td>
+                  {onEditTransaction && <td className="p-4" />}
+                </tr>
+              </tfoot>
+            </table>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-20 gap-4">
+              <div className="p-5 rounded-2xl bg-brand-cyan/5 border border-brand-cyan/20">
+                <Receipt size={40} className="text-brand-cyan/50" />
+              </div>
+              <p className="text-brand-silver text-lg">No sales records found</p>
+              <p className="text-brand-silver/50 text-sm">
+                {hasFilters ? 'Try adjusting your filters' : 'Sales will appear here once you start selling items'}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Edit Modal ── */}
+      {editState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-brand-dark border border-brand-cyan/30 rounded-2xl shadow-[0_0_40px_rgba(0,212,255,0.15)] w-full max-w-md">
+
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-6 border-b border-brand-cyan/20">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-brand-cyan/10 border border-brand-cyan/30">
+                  <Edit2 size={18} className="text-brand-cyan" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-brand-light">Edit Sale Record</h3>
+                  <p className="text-xs text-brand-silver mt-0.5">{editingItem?.name || 'Unknown Item'}</p>
+                </div>
+              </div>
+              <button
+                onClick={closeEdit}
+                className="p-2 rounded-lg hover:bg-white/10 text-brand-silver hover:text-brand-light transition-all"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={submitEdit} className="p-6 space-y-4">
+
+              {/* Stock warning note */}
+              <div className="flex gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                <AlertTriangle size={15} className="text-amber-400 flex-shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-300 leading-relaxed">
+                  Changing the quantity will automatically adjust the current stock level to match.
+                </p>
+              </div>
+
+              {/* Quantity */}
+              <div>
+                <label className="block text-sm text-brand-silver mb-1.5">
+                  Quantity Sold
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  value={editState.quantity}
+                  onChange={e => setEditState(s => s ? { ...s, quantity: e.target.value } : s)}
+                  className="glass-input w-full"
+                  required
+                />
+              </div>
+
+              {/* Sold Rate */}
+              <div>
+                <label className="block text-sm text-brand-silver mb-1.5">
+                  Sold Rate <span className="text-brand-silver/50">(per piece)</span>
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editState.price}
+                  onChange={e => setEditState(s => s ? { ...s, price: e.target.value } : s)}
+                  className="glass-input w-full"
+                  required
+                />
+              </div>
+
+              {/* Customer Name */}
+              <div>
+                <label className="block text-sm text-brand-silver mb-1.5">
+                  Customer Name <span className="text-brand-cyan/60">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  list="edit-customer-list"
+                  value={editState.customerName}
+                  onChange={e => setEditState(s => s ? { ...s, customerName: e.target.value } : s)}
+                  className="glass-input w-full"
+                  placeholder="e.g. Ahmed Khan"
+                />
+                <datalist id="edit-customer-list">
+                  {customerNames.map(name => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </div>
+
+              {/* Live Preview */}
+              <div className="grid grid-cols-3 gap-3 pt-2">
+                <div className="bg-brand-darkest/60 border border-white/10 rounded-xl p-3 text-center">
+                  <p className="text-xs text-brand-silver mb-1">Total Sale</p>
+                  <p className="text-sm font-bold text-brand-light">PKR {editPreviewTotal.toFixed(2)}</p>
+                </div>
+                <div className="bg-brand-darkest/60 border border-white/10 rounded-xl p-3 text-center">
+                  <p className="text-xs text-brand-silver mb-1">Cost</p>
+                  <p className="text-sm font-bold text-brand-silver">PKR {editPreviewCost.toFixed(2)}</p>
+                </div>
+                <div className={`border rounded-xl p-3 text-center ${editPreviewProfit >= 0 ? 'bg-green-500/10 border-green-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+                  <p className="text-xs text-brand-silver mb-1">Profit</p>
+                  <p className={`text-sm font-bold ${editPreviewProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {editPreviewProfit >= 0 ? '+' : ''}PKR {editPreviewProfit.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={closeEdit}
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-brand-silver/20 text-brand-silver hover:bg-white/5 transition-all text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 flex items-center justify-center gap-2 btn-primary py-2.5 text-sm font-medium"
+                >
+                  <Save size={15} />
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

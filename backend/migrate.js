@@ -1,0 +1,55 @@
+const mysql = require('mysql2/promise');
+
+async function migrate() {
+  try {
+    const connection = await mysql.createConnection({
+      host: 'localhost',
+      user: 'root',
+      password: '',
+      database: 'accessories_planet'
+    });
+
+    console.log('Running migrations...');
+
+    try {
+      await connection.query("ALTER TABLE accessories ADD COLUMN purchasePrice DECIMAL(10,2) DEFAULT 0.00;");
+      console.log('Added purchasePrice to accessories.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') {
+        console.log('purchasePrice already exists in accessories.');
+      } else {
+        throw e;
+      }
+    }
+
+    try {
+      await connection.query("ALTER TABLE transactions ADD COLUMN price DECIMAL(10,2) DEFAULT 0.00;");
+      console.log('Added price to transactions.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') {
+        console.log('price already exists in transactions.');
+      } else {
+        throw e;
+      }
+    }
+
+    try {
+      await connection.query("ALTER TABLE transactions ADD COLUMN customerName VARCHAR(255) DEFAULT NULL;");
+      console.log('Added customerName to transactions.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') {
+        console.log('customerName already exists in transactions.');
+      } else {
+        throw e;
+      }
+    }
+
+    console.log('Migrations complete!');
+    process.exit(0);
+  } catch (error) {
+    console.error('Migration failed:', error);
+    process.exit(1);
+  }
+}
+
+migrate();
