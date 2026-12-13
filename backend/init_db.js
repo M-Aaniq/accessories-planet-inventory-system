@@ -48,10 +48,20 @@ async function initializeDatabase() {
         quantity INT NOT NULL,
         price DECIMAL(10,2) DEFAULT 0.00,
         date DATETIME NOT NULL,
+        customerName VARCHAR(255) DEFAULT NULL,
         FOREIGN KEY (accessoryId) REFERENCES accessories(id) ON DELETE CASCADE
       )
     `);
     console.log('transactions table created or exists.');
+
+    // Keep existing installations compatible with the current application.
+    try {
+      await connection.query("ALTER TABLE transactions ADD COLUMN customerName VARCHAR(255) DEFAULT NULL;");
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+
+    // Optional compatibility migration complete.
 
     // Insert Default Categories if empty
     const [rows] = await connection.query("SELECT COUNT(*) as count FROM categories");

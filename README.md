@@ -165,12 +165,19 @@ erDiagram
 Simply double-click **`Start Accessories Planet.bat`** located in the root project folder.
 
 **What the script does automatically:**
-1. Kills any conflicting background Node processes.
-2. Checks if XAMPP MySQL daemon (`mysqld.exe`) is running and starts it if necessary.
-3. Runs `backend/init_db.js` to create database `accessories_planet` and tables if they don't exist.
-4. Starts backend server on `http://localhost:5000` in a minimized window.
-5. Starts frontend Vite dev server on `http://localhost:5173` in a minimized window.
-6. Opens `http://localhost:5173` in your default browser.
+1. Checks if XAMPP MySQL daemon (`mysqld.exe`) is running and starts it if necessary.
+2. Initializes or migrates the database without removing existing records.
+3. Starts backend server on `http://localhost:5000` and frontend Vite server on `http://localhost:5173`.
+4. Opens the app after both servers are ready.
+
+To unlock privacy mode, configure the Windows environment variable `ACCESSORIES_PRIVACY_PASSWORD` with a password of your choice. For example, in PowerShell, set it for the current session before launching:
+
+```powershell
+$env:ACCESSORIES_PRIVACY_PASSWORD = 'choose-a-strong-password'
+& '.\Start Accessories Planet.bat'
+```
+
+For desktop launches, configure it as a Windows user environment variable and restart your sign-in session. The password is not stored in the repository.
 
 ---
 

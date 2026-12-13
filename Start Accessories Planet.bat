@@ -1,44 +1,114 @@
 @echo off
+setlocal
+cd /d "%~dp0"
 title Accessories Planet Launcher
-echo ===============================================
-echo Starting Accessories Planet Inventory Software...
-echo ===============================================
 
-echo [0/3] Cleaning up old processes...
-taskkill /F /IM node.exe 2>NUL
+cls
+echo ==================================================
+echo        Accessories Planet - One-Click Launcher
+echo ==================================================
 
-echo [1/3] Checking Database Connection...
-tasklist /FI "IMAGENAME eq mysqld.exe" 2>NUL | find /I /N "mysqld.exe">NUL
-if "%ERRORLEVEL%"=="1" (
-    echo - Starting XAMPP MySQL Database automatically...
-    start /B "" "C:\xampp\mysql\bin\mysqld.exe"
-    timeout /t 1 /nobreak > nul
-) else (
-    echo - Database is already running.
+set "NODE_DIR=C:\Program Files\nodejs"
+set "MYSQL_EXE=C:\xampp\mysql\bin\mysqld.exe"
+
+if exist "%NODE_DIR%\node.exe" set "PATH=%NODE_DIR%;%PATH%"
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Installing Node.js runtime...
+  where winget >nul 2>nul
+  if errorlevel 1 (
+    echo Node.js is required. Please install Node.js LTS and run this launcher again.
+    pause
+    exit /b 1
+  )
+  winget install --id OpenJS.NodeJS.LTS --exact --accept-package-agreements --accept-source-agreements --disable-interactivity
+  if exist "%NODE_DIR%\node.exe" set "PATH=%NODE_DIR%;%PATH%"
 )
 
-echo [2/3] Starting Backend Server (Running in background)...
-cd backend
-echo - Verifying database tables...
-node init_db.js
-start /min cmd /k "title AP-Backend && node server.js"
-cd ..
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js could not be found. Restart Windows and try again.
+  pause
+  exit /b 1
+)
 
-echo [3/3] Starting Frontend Interface (Running in background)...
-cd frontend
-start /min cmd /k "title AP-Frontend && npm run dev"
-cd ..
+if exist "%MYSQL_EXE%" (
+  tasklist /FI "IMAGENAME eq mysqld.exe" 2>nul | find /I "mysqld.exe" >nul
+  if errorlevel 1 (
+    echo Starting MySQL automatically...
+    start /b "" "%MYSQL_EXE%"
+  ) else (
+    echo MySQL is already running.
+  )
 
-echo Waiting for servers to initialize...
-timeout /t 1 /nobreak > nul
+  set "MYSQL_READY="
+  powershell.exe -NoProfile -Command "$deadline=(Get-Date).AddSeconds(30); while ((Get-Date) -lt $deadline) { $client=New-Object Net.Sockets.TcpClient; try { $client.Connect('127.0.0.1',3306); if ($client.Connected) { exit 0 } } catch {} finally { $client.Close() }; Start-Sleep -Milliseconds 250 }; exit 1" >nul 2>nul
+  if errorlevel 1 (
+    echo MySQL did not become ready. Start XAMPP once to inspect MySQL, or confirm the C:\xampp MySQL installation.
+    pause
+    exit /b 1
+  )
+) else (
+  echo XAMPP MySQL was not found at C:\xampp. Install XAMPP or update MYSQL_EXE in this launcher.
+  pause
+  exit /b 1
+)
 
-echo Opening Accessories Planet in your browser...
-start http://localhost:5173
+if not exist "backend\node_modules" (
+  echo Installing backend dependencies...
+  pushd backend
+  call npm ci --omit=dev
+  if errorlevel 1 (
+    popd
+    echo Backend dependency installation failed.
+    pause
+    exit /b 1
+  )
+  popd
+)
 
-echo ===============================================
-echo Software is now running smoothly! 
-echo The server windows are MINIMIZED in your taskbar.
-echo To close the software completely, just close the two minimized command windows.
-echo ===============================================
-timeout /t 2 > nul
-exit
+if not exist "frontend\node_modules" (
+  echo Installing frontend dependencies...
+  pushd frontend
+  call npm ci
+  if errorlevel 1 (
+    popd
+    echo Frontend dependency installation failed.
+    pause
+    exit /b 1
+  )
+  popd
+)
+
+node backend\init_db.js
+if errorlevel 1 (
+  echo Database initialization failed.
+  pause
+  exit /b 1
+)
+
+node backend\migrate.js
+if errorlevel 1 (
+  echo Database migration failed.
+  pause
+  exit /b 1
+)
+
+start "Accessories Planet Backend" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '%~dp0backend'; & 'node.exe' server.js"
+start "Accessories Planet Frontend" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '%~dp0frontend'; & 'npm.cmd' run dev"
+
+echo Waiting for the application servers...
+powershell.exe -NoProfile -Command "function Test-Port($port) { $client=New-Object Net.Sockets.TcpClient; try { $client.Connect('127.0.0.1',$port); return $client.Connected } catch { return $false } finally { $client.Close() } }; $deadline=(Get-Date).AddSeconds(30); while ((Get-Date) -lt $deadline) { if ((Test-Port 5000) -and (Test-Port 5173)) { exit 0 }; Start-Sleep -Milliseconds 250 }; exit 1" >nul 2>nul
+if errorlevel 1 (
+  echo The application servers did not become ready in time.
+  pause
+  exit /b 1
+)
+
+start "" "http://localhost:5173"
+
+echo.
+echo Accessories Planet is ready at http://localhost:5173
+echo Database, backend, and frontend are running.
+endlocal
+exit /b 0

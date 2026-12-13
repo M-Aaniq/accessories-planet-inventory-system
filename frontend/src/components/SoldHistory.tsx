@@ -7,6 +7,7 @@ interface SoldHistoryProps {
   categories: Category[];
   transactions: Transaction[];
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
+  privacyMode?: boolean;
 }
 
 interface EditState {
@@ -21,6 +22,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
   categories,
   transactions,
   onEditTransaction,
+  privacyMode = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('');
@@ -68,7 +70,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
 
       return matchesSearch && matchesCustomer && matchesCategory && matchesFrom && matchesTo;
     });
-  }, [salesOnly, searchQuery, filterCustomer, filterCategory, dateFrom, dateTo, accessories, categories]);
+  }, [salesOnly, searchQuery, filterCustomer, filterCategory, dateFrom, dateTo, accessories]);
 
   // Summary stats from filtered results
   const totalRevenue = filteredSales.reduce((sum, tx) => sum + (tx.quantity * (tx.price || 0)), 0);
@@ -146,13 +148,13 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
           <p className="text-xs text-brand-silver mb-1">Total Revenue</p>
-          <p className="text-xl font-bold text-brand-light">PKR {totalRevenue.toFixed(2)}</p>
+          <p className="text-xl font-bold text-brand-light">PKR {privacyMode ? '***' : totalRevenue.toFixed(2)}</p>
           <p className="text-xs text-brand-cyan/70 mt-1">From {filteredSales.length} sale{filteredSales.length !== 1 ? 's' : ''}</p>
         </div>
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
           <p className="text-xs text-brand-silver mb-1">Net Profit</p>
           <p className={`text-xl font-bold ${totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-            PKR {totalProfit.toFixed(2)}
+            PKR {privacyMode ? '***' : totalProfit.toFixed(2)}
           </p>
           <p className="text-xs text-brand-silver/70 mt-1">Revenue − Cost</p>
         </div>
@@ -307,7 +309,9 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                         </span>
                       </td>
                       <td className="p-4">
-                        {tx.customerName ? (
+                        {privacyMode ? (
+                          <span className="text-brand-silver/50 text-sm italic">Hidden</span>
+                        ) : tx.customerName ? (
                           <div className="flex items-center gap-2">
                             <div className="w-7 h-7 rounded-full bg-brand-cyan/20 border border-brand-cyan/30 flex items-center justify-center flex-shrink-0">
                               <span className="text-brand-cyan text-xs font-bold">
@@ -334,11 +338,11 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                         </span>
                       </td>
                       <td className="p-4 text-right">
-                        <span className={`font-semibold text-sm ${profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                          {profit >= 0 ? '+' : ''}PKR {profit.toFixed(2)}
+                        <span className={`font-semibold text-sm ${privacyMode ? 'text-brand-silver' : profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          {privacyMode ? '***' : `${profit >= 0 ? '+' : ''}PKR ${profit.toFixed(2)}`}
                         </span>
                       </td>
-                      {onEditTransaction && (
+                      {!privacyMode && onEditTransaction && (
                         <td className="p-4 text-center">
                           <button
                             onClick={() => openEdit(tx)}
@@ -367,11 +371,11 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                   </td>
                   <td className="p-4 text-center text-brand-light font-bold text-sm">{totalUnitsSold}</td>
                   <td className="p-4" />
-                  <td className="p-4 text-right text-brand-light font-bold text-sm">PKR {totalRevenue.toFixed(2)}</td>
-                  <td className={`p-4 text-right font-bold text-sm ${totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                    {totalProfit >= 0 ? '+' : ''}PKR {totalProfit.toFixed(2)}
+                  <td className="p-4 text-right text-brand-light font-bold text-sm">{privacyMode ? '***' : `PKR ${totalRevenue.toFixed(2)}`}</td>
+                  <td className={`p-4 text-right font-bold text-sm ${privacyMode ? 'text-brand-silver' : totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {privacyMode ? '***' : `${totalProfit >= 0 ? '+' : ''}PKR ${totalProfit.toFixed(2)}`}
                   </td>
-                  {onEditTransaction && <td className="p-4" />}
+                  {!privacyMode && onEditTransaction && <td className="p-4" />}
                 </tr>
               </tfoot>
             </table>

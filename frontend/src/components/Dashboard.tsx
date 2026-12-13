@@ -5,10 +5,16 @@ import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit } from 'lu
 interface DashboardProps {
   accessories: Accessory[];
   transactions: Transaction[];
+  summary: {
+    totalTransactions: number;
+    totalRevenue: number;
+    costOfGoodsSold: number;
+  };
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
+  privacyMode?: boolean;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions, onEditTransaction }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions, summary, onEditTransaction, privacyMode = false }) => {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editQuantity, setEditQuantity] = useState('1');
   const [editPrice, setEditPrice] = useState('0.00');
@@ -16,28 +22,41 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
   const totalStock = accessories.reduce((sum, item) => sum + item.stock, 0);
   const lowStockItems = accessories.filter(item => item.stock < 2);
   
-  const recentTransactions = [...transactions]
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .slice(0, 50);
-
-  const totalRevenue = transactions
-    .filter(tx => tx.type === 'sale')
-    .reduce((sum, tx) => sum + (tx.quantity * (tx.price || 0)), 0);
-
-  // Cost of Goods Sold (COGS) - the purchase cost of only the items that were sold
-  const costOfGoodsSold = transactions
-    .filter(tx => tx.type === 'sale')
-    .reduce((sum, tx) => {
-      const item = accessories.find(a => a.id === tx.accessoryId);
-      const costPerItem = item?.purchasePrice || 0;
-      return sum + (tx.quantity * costPerItem);
-    }, 0);
+  const recentTransactions = transactions;
+  const { totalRevenue, costOfGoodsSold } = summary;
 
   // Total value of items currently sitting in stock
   const inventoryValue = accessories.reduce((sum, item) => sum + (item.stock * (item.purchasePrice || 0)), 0);
 
   const expectedBalance = totalRevenue; // Total Income (Profit + Costing)
   const netProfit = totalRevenue - costOfGoodsSold;
+
+  if (privacyMode) {
+    return (
+      <div className="space-y-6 animate-fade-in">
+        <h2 className="text-3xl font-light text-brand-light tracking-wide">Available Products</h2>
+        <div className="glass-panel overflow-hidden">
+          {accessories.length > 0 ? (
+            <div className="divide-y divide-white/5">
+              {accessories.map(item => (
+                <div key={item.id} className="flex items-center justify-between gap-4 p-5">
+                  <div>
+                    <p className="font-medium text-brand-light">{item.name}</p>
+                    <p className="mt-1 text-xs text-brand-silver">{item.stock} {item.stock === 1 ? 'piece' : 'pieces'} available</p>
+                  </div>
+                  <p className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
+                    {item.stock === 0 ? 'Out of stock' : item.stock < 2 ? 'Low Stock' : 'Available'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="p-8 text-center text-brand-silver">No products available.</p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -56,7 +75,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
             <TrendingUp className={netProfit >= 0 ? "text-brand-cyan" : "text-red-400"} size={18} />
           </div>
           <p className={`text-2xl font-bold ${netProfit >= 0 ? "text-brand-light" : "text-red-400"}`}>
-            PKR {netProfit.toFixed(2)}
+            PKR {privacyMode ? '***' : netProfit.toFixed(2)}
           </p>
           <p className="text-xs text-brand-cyan/80 mt-1">From sold items</p>
         </div>
@@ -66,7 +85,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
             <h3 className="text-sm text-brand-silver">Cost of Goods Sold</h3>
             <TrendingDown className="text-brand-silver" size={18} />
           </div>
-          <p className="text-2xl font-bold text-brand-light">PKR {costOfGoodsSold.toFixed(2)}</p>
+          <p className="text-2xl font-bold text-brand-light">PKR {privacyMode ? '***' : costOfGoodsSold.toFixed(2)}</p>
           <p className="text-xs text-brand-silver mt-1">Cost of items sold</p>
         </div>
 
@@ -75,7 +94,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
             <h3 className="text-sm text-brand-silver">Inventory Asset</h3>
             <Package className="text-brand-silver" size={18} />
           </div>
-          <p className="text-2xl font-bold text-brand-light">PKR {inventoryValue.toFixed(2)}</p>
+          <p className="text-2xl font-bold text-brand-light">PKR {privacyMode ? '***' : inventoryValue.toFixed(2)}</p>
           <p className="text-xs text-brand-cyan/80 mt-1">Value of current stock</p>
         </div>
 
@@ -85,7 +104,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
             <Wallet className="text-brand-cyan" size={18} />
           </div>
           <p className="text-3xl font-bold text-brand-light drop-shadow-[0_0_8px_rgba(255,255,255,0.5)]">
-            PKR {expectedBalance.toFixed(2)}
+            PKR {privacyMode ? '***' : expectedBalance.toFixed(2)}
           </p>
           <p className="text-xs text-brand-cyan mt-1">Profit + Costing of sales</p>
         </div>
@@ -111,7 +130,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
             </div>
           </div>
           <p className="text-4xl font-bold text-brand-light drop-shadow-[0_0_10px_rgba(255,255,255,0.2)]">{lowStockItems.length}</p>
-          <p className="text-sm text-red-400 mt-2">Items below 2 units</p>
+          <p className="text-sm text-red-400 mt-2">Items below 2 pieces</p>
         </div>
 
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-6 border border-brand-cyan/20 shadow-lg hover:border-brand-cyan/50 hover:shadow-[0_0_15px_rgba(0,212,255,0.1)] transition-all">
@@ -121,7 +140,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
               <TrendingUp className="text-brand-cyan" size={24} />
             </div>
           </div>
-          <p className="text-4xl font-bold text-brand-light drop-shadow-[0_0_10px_rgba(255,255,255,0.2)]">{transactions.length}</p>
+          <p className="text-4xl font-bold text-brand-light drop-shadow-[0_0_10px_rgba(255,255,255,0.2)]">{summary.totalTransactions}</p>
           <p className="text-sm text-brand-cyan/80 mt-2">Total transactions recorded</p>
         </div>
       </div>
@@ -135,7 +154,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
                 <li key={item.id} className="flex justify-between items-center bg-brand-darkest/50 p-4 rounded-xl border border-white/5">
                   <span className="font-medium text-brand-light">{item.name}</span>
                   <span className="px-3 py-1 bg-red-500/20 text-red-300 border border-red-500/30 rounded-lg text-sm font-bold shadow-[0_0_10px_rgba(239,68,68,0.2)]">
-                    {item.stock} left
+                    {item.stock} {item.stock === 1 ? 'piece' : 'pieces'} left
                   </span>
                 </li>
               ))}
@@ -161,7 +180,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
                       <div>
                         <p className="font-medium text-brand-light">{item?.name || 'Unknown Item'}</p>
                         <p className="text-xs text-brand-silver">{new Date(tx.date).toLocaleString()}</p>
-                        {!isPurchase && tx.customerName && (
+                        {!isPurchase && !privacyMode && tx.customerName && (
                           <p className="text-xs text-brand-cyan/80 mt-0.5">👤 {tx.customerName}</p>
                         )}
                       </div>
@@ -172,10 +191,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
                           {isPurchase ? '+' : '-'}{tx.quantity}
                         </span>
                         <span className="text-xs text-brand-silver mt-1">
-                          PKR {((tx.price || 0) * tx.quantity).toFixed(2)}
+                          PKR {privacyMode ? '***' : ((tx.price || 0) * tx.quantity).toFixed(2)}
                         </span>
                       </div>
-                      {onEditTransaction && (
+                      {!privacyMode && onEditTransaction && (
                         <button 
                           onClick={() => {
                             setEditingTxId(tx.id);

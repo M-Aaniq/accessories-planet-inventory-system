@@ -5,9 +5,10 @@ interface LayoutProps {
   children: React.ReactNode;
   activeTab: string;
   setActiveTab: (tab: string) => void;
+  privacyMode: boolean;
 }
 
-export const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab, privacyMode }) => {
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
     { id: 'inventory', label: 'Inventory', icon: PackageSearch },
@@ -19,9 +20,8 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTa
     <div className="min-h-screen relative text-brand-light bg-brand-darkest overflow-x-hidden">
       
       {/* Fixed Background Image */}
-      <div 
-        className="fixed inset-0 z-0 bg-cover bg-center"
-        style={{ backgroundImage: 'url("https://images.unsplash.com/photo-1614730321146-b6fa6a46bcb4?q=80&w=2000&auto=format&fit=crop")' }}
+      <div
+        className="fixed inset-0 z-0 bg-[radial-gradient(circle_at_top_left,_rgba(0,212,255,0.14),_transparent_32%),radial-gradient(circle_at_bottom_right,_rgba(87,110,255,0.12),_transparent_34%),linear-gradient(135deg,_#07090f_0%,_#0b1020_55%,_#07090f_100%)]"
       />
       
       {/* Overlay to ensure text readability */}
@@ -60,6 +60,13 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTa
             })}
           </div>
         </nav>
+
+        {/* Privacy Banner */}
+        {privacyMode && (
+          <div className="mx-4 mb-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2 text-center text-sm font-medium text-amber-200">
+            Customer privacy mode is active — sensitive information is hidden. Press Alt+L and enter the owner password to unlock.
+          </div>
+        )}
 
         {/* Main Content Area */}
         <main className="px-4 pb-8 max-w-7xl mx-auto w-full flex-1">

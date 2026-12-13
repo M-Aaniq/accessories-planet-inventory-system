@@ -39,7 +39,55 @@ const formatTransaction = (row) => ({
   customerName: row.customerName || null
 });
 
+const isPositiveInteger = (value) => Number.isInteger(Number(value)) && Number(value) > 0;
+const isNonNegativeNumber = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
+
 // --- API ROUTES ---
+
+app.post('/api/privacy/verify', (req, res) => {
+  const ownerPassword = process.env.ACCESSORIES_PRIVACY_PASSWORD;
+  if (!ownerPassword) {
+    return res.status(503).json({ error: 'Set ACCESSORIES_PRIVACY_PASSWORD in your environment to unlock privacy mode.' });
+  }
+  if (typeof req.body.password !== 'string') {
+    return res.status(400).json({ error: 'Password is required.' });
+  }
+
+  res.json({ valid: req.body.password === ownerPassword });
+});
+
+// Get dashboard aggregates and recent activity without loading the full history
+app.get('/api/dashboard', async (req, res) => {
+  try {
+    const [[summaryRows], [recentRows]] = await Promise.all([
+      pool.query(`
+        SELECT
+          COUNT(*) AS totalTransactions,
+          COALESCE(SUM(CASE WHEN transactions.type = 'sale' THEN transactions.quantity * transactions.price ELSE 0 END), 0) AS totalRevenue,
+          COALESCE(SUM(CASE WHEN transactions.type = 'sale' THEN transactions.quantity * accessories.purchasePrice ELSE 0 END), 0) AS costOfGoodsSold
+        FROM transactions
+        LEFT JOIN accessories ON accessories.id = transactions.accessoryId
+      `),
+      pool.query(`
+        SELECT *
+        FROM transactions
+        ORDER BY date DESC, id DESC
+        LIMIT 50
+      `)
+    ]);
+
+    res.json({
+      summary: {
+        totalTransactions: Number(summaryRows[0].totalTransactions),
+        totalRevenue: Number(summaryRows[0].totalRevenue),
+        costOfGoodsSold: Number(summaryRows[0].costOfGoodsSold)
+      },
+      recentTransactions: recentRows.map(formatTransaction)
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
 // Get all categories
 app.get('/api/categories', async (req, res) => {
@@ -55,9 +103,12 @@ app.get('/api/categories', async (req, res) => {
 app.post('/api/categories', async (req, res) => {
   try {
     const { name } = req.body;
-    const id = 'cat-' + Date.now();
-    await pool.query('INSERT INTO categories (id, name) VALUES (?, ?)', [id, name]);
-    res.status(201).json({ id, name });
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Category name is required.' });
+    }
+    const id = 'cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    await pool.query('INSERT INTO categories (id, name) VALUES (?, ?)', [id, name.trim().slice(0, 255)]);
+    res.status(201).json({ id, name: name.trim().slice(0, 255) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -102,25 +153,43 @@ app.get('/api/accessories', async (req, res) => {
 app.post('/api/accessories', async (req, res) => {
   try {
     const { categoryId, name, stock, purchasePrice } = req.body;
-    const id = 'acc-' + Date.now();
-    const initialStock = stock || 0;
-    const initialPrice = purchasePrice || 0;
-    
+
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Accessory name is required.' });
+    }
+    if (typeof categoryId !== 'string' || !categoryId.trim()) {
+      return res.status(400).json({ error: 'Category is required.' });
+    }
+    if (!isNonNegativeNumber(stock) || !Number.isInteger(Number(stock))) {
+      return res.status(400).json({ error: 'Initial stock must be a whole number zero or greater.' });
+    }
+    if (!isNonNegativeNumber(purchasePrice)) {
+      return res.status(400).json({ error: 'Purchase price must be zero or greater.' });
+    }
+
+    const [categoryRows] = await pool.query('SELECT id FROM categories WHERE id = ?', [categoryId]);
+    if (categoryRows.length === 0) {
+      return res.status(400).json({ error: 'The selected category does not exist.' });
+    }
+
+    const id = 'acc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    const initialStock = Number(stock);
+    const initialPrice = Number(purchasePrice);
+
     await pool.query(
       'INSERT INTO accessories (id, categoryId, name, stock, purchasePrice) VALUES (?, ?, ?, ?, ?)',
-      [id, categoryId, name, initialStock, initialPrice]
+      [id, categoryId, name.trim().slice(0, 255), initialStock, initialPrice]
     );
 
-    // If starting with stock, log a transaction
     if (initialStock > 0) {
-      const txId = 'tx-' + Date.now();
+      const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
       await pool.query(
         'INSERT INTO transactions (id, accessoryId, type, quantity, price, date) VALUES (?, ?, ?, ?, ?, ?)',
         [txId, id, 'purchase', initialStock, initialPrice, new Date()]
       );
     }
 
-    res.status(201).json({ id, categoryId, name, stock: initialStock, purchasePrice: initialPrice });
+    res.status(201).json({ id, categoryId, name: name.trim().slice(0, 255), stock: initialStock, purchasePrice: initialPrice });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -143,19 +212,33 @@ app.put('/api/accessories/:id', async (req, res) => {
     const { id } = req.params;
     const { name, categoryId, purchasePrice, stock } = req.body;
 
-    // Build update fields dynamically
+    if (name !== undefined && (typeof name !== 'string' || !name.trim())) {
+      return res.status(400).json({ error: 'Accessory name is required.' });
+    }
+    if (categoryId !== undefined) {
+      const [categoryRows] = await pool.query('SELECT id FROM categories WHERE id = ?', [categoryId]);
+      if (categoryRows.length === 0) return res.status(400).json({ error: 'Category does not exist.' });
+    }
+    if (purchasePrice !== undefined && !isNonNegativeNumber(purchasePrice)) {
+      return res.status(400).json({ error: 'Purchase price must be zero or greater.' });
+    }
+    if (stock !== undefined && (!isNonNegativeNumber(stock) || !Number.isInteger(Number(stock)))) {
+      return res.status(400).json({ error: 'Stock must be a whole number zero or greater.' });
+    }
+
     const fields = [];
     const values = [];
 
-    if (name !== undefined)          { fields.push('name = ?');          values.push(name.trim()); }
-    if (categoryId !== undefined)    { fields.push('categoryId = ?');    values.push(categoryId); }
-    if (purchasePrice !== undefined) { fields.push('purchasePrice = ?'); values.push(purchasePrice); }
-    if (stock !== undefined)         { fields.push('stock = ?');         values.push(stock); }
+    if (name !== undefined) { fields.push('name = ?'); values.push(name.trim().slice(0, 255)); }
+    if (categoryId !== undefined) { fields.push('categoryId = ?'); values.push(categoryId); }
+    if (purchasePrice !== undefined) { fields.push('purchasePrice = ?'); values.push(Number(purchasePrice)); }
+    if (stock !== undefined) { fields.push('stock = ?'); values.push(Number(stock)); }
 
     if (fields.length === 0) return res.status(400).json({ error: 'Nothing to update' });
 
     values.push(id);
-    await pool.query(`UPDATE accessories SET ${fields.join(', ')} WHERE id = ?`, values);
+    const [result] = await pool.query(`UPDATE accessories SET ${fields.join(', ')} WHERE id = ?`, values);
+    if (result.affectedRows === 0) return res.status(404).json({ error: 'Accessory not found' });
     res.json({ message: 'Accessory updated successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -167,26 +250,44 @@ app.post('/api/accessories/:id/purchase', async (req, res) => {
   try {
     const { id } = req.params;
     const { quantity, purchasePrice } = req.body;
-    
-    let priceToUse = purchasePrice;
-    if (priceToUse === undefined || priceToUse === null) {
-      // Fetch purchase price from the accessory
-      const [accRows] = await pool.query('SELECT purchasePrice FROM accessories WHERE id = ?', [id]);
-      priceToUse = accRows.length > 0 ? accRows[0].purchasePrice : 0;
-    } else {
-      // Update the accessory's purchase price to the latest one
-      await pool.query('UPDATE accessories SET purchasePrice = ? WHERE id = ?', [priceToUse, id]);
+
+    if (!isPositiveInteger(quantity)) {
+      return res.status(400).json({ error: 'Quantity must be a positive whole number.' });
+    }
+    if (purchasePrice !== undefined && !isNonNegativeNumber(purchasePrice)) {
+      return res.status(400).json({ error: 'Purchase price must be zero or a positive number.' });
     }
 
-    await pool.query('UPDATE accessories SET stock = stock + ? WHERE id = ?', [quantity, id]);
-    
-    const txId = 'tx-' + Date.now();
-    await pool.query(
-      'INSERT INTO transactions (id, accessoryId, type, quantity, price, date) VALUES (?, ?, ?, ?, ?, ?)',
-      [txId, id, 'purchase', quantity, priceToUse, new Date()]
-    );
-    
-    res.json({ message: 'Stock added successfully' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [accRows] = await connection.query('SELECT purchasePrice, stock FROM accessories WHERE id = ? FOR UPDATE', [id]);
+      if (accRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Accessory not found' });
+      }
+
+      const normalizedQuantity = Number(quantity);
+      const priceToUse = purchasePrice === undefined || purchasePrice === null
+        ? Number(accRows[0].purchasePrice)
+        : Number(purchasePrice);
+
+      await connection.query('UPDATE accessories SET stock = stock + ?, purchasePrice = ? WHERE id = ?', [normalizedQuantity, priceToUse, id]);
+
+      const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      await connection.query(
+        'INSERT INTO transactions (id, accessoryId, type, quantity, price, date) VALUES (?, ?, ?, ?, ?, ?)',
+        [txId, id, 'purchase', normalizedQuantity, priceToUse, new Date()]
+      );
+
+      await connection.commit();
+      res.json({ message: 'Stock added successfully' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -197,25 +298,62 @@ app.post('/api/accessories/:id/sale', async (req, res) => {
   try {
     const { id } = req.params;
     const { quantity, soldPrice, customerName } = req.body;
-    
-    // Check current stock first
-    const [rows] = await pool.query('SELECT stock FROM accessories WHERE id = ?', [id]);
-    if (rows.length === 0 || rows[0].stock < quantity) {
-      return res.status(400).json({ error: 'Insufficient stock' });
+
+    if (!isPositiveInteger(quantity)) {
+      return res.status(400).json({ error: 'Quantity must be a positive whole number.' });
+    }
+    if (!isNonNegativeNumber(soldPrice)) {
+      return res.status(400).json({ error: 'Sold price must be zero or a positive number.' });
     }
 
-    await pool.query('UPDATE accessories SET stock = stock - ? WHERE id = ?', [quantity, id]);
-    
-    const finalSoldPrice = soldPrice || 0;
-    const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : null;
+    const normalizedQuantity = Number(quantity);
+    const normalizedPrice = Number(soldPrice);
+    const connection = await pool.getConnection();
 
-    const txId = 'tx-' + Date.now();
-    await pool.query(
-      'INSERT INTO transactions (id, accessoryId, type, quantity, price, date, customerName) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [txId, id, 'sale', quantity, finalSoldPrice, new Date(), finalCustomerName]
-    );
-    
-    res.json({ message: 'Stock sold successfully' });
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.query('SELECT stock FROM accessories WHERE id = ? FOR UPDATE', [id]);
+      if (rows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Accessory not found' });
+      }
+      if (Number(rows[0].stock) < normalizedQuantity) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Insufficient stock' });
+      }
+
+      await connection.query('UPDATE accessories SET stock = stock - ? WHERE id = ?', [normalizedQuantity, id]);
+
+      const finalCustomerName = typeof customerName === 'string' && customerName.trim()
+        ? customerName.trim().slice(0, 255)
+        : null;
+      const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+
+      await connection.query(
+        'INSERT INTO transactions (id, accessoryId, type, quantity, price, date, customerName) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [txId, id, 'sale', normalizedQuantity, normalizedPrice, new Date(), finalCustomerName]
+      );
+
+      await connection.commit();
+
+      const [itemRows] = await pool.query('SELECT name FROM accessories WHERE id = ?', [id]);
+      res.json({
+        message: 'Stock sold successfully',
+        receipt: {
+          transactionId: txId,
+          itemName: itemRows[0]?.name || 'Accessory',
+          quantity: normalizedQuantity,
+          soldPrice: normalizedPrice,
+          customerName: finalCustomerName,
+          date: new Date().toISOString()
+        }
+      });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -224,7 +362,7 @@ app.post('/api/accessories/:id/sale', async (req, res) => {
 // Get transactions
 app.get('/api/transactions', async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM transactions ORDER BY date DESC LIMIT 50');
+    const [rows] = await pool.query('SELECT * FROM transactions ORDER BY date DESC');
     res.json(rows.map(formatTransaction));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -236,43 +374,162 @@ app.put('/api/transactions/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { quantity, price } = req.body;
-    
-    // 1. Fetch current transaction
-    const [txRows] = await pool.query('SELECT * FROM transactions WHERE id = ?', [id]);
-    if (txRows.length === 0) {
-      return res.status(404).json({ error: 'Transaction not found' });
+
+    if (!isPositiveInteger(quantity)) {
+      return res.status(400).json({ error: 'Quantity must be a positive whole number.' });
     }
-    const tx = txRows[0];
-    const diffQuantity = quantity - tx.quantity;
-    
-    // 2. Adjust stock in accessories based on type
-    if (tx.type === 'purchase') {
-      // If purchase quantity decreases, we need to ensure stock doesn't go below 0
-      if (diffQuantity < 0) {
-        const [accRows] = await pool.query('SELECT stock FROM accessories WHERE id = ?', [tx.accessoryId]);
-        if (accRows.length === 0 || accRows[0].stock + diffQuantity < 0) {
+    if (!isNonNegativeNumber(price)) {
+      return res.status(400).json({ error: 'Price must be zero or a positive number.' });
+    }
+
+    const normalizedQuantity = Number(quantity);
+    const normalizedPrice = Number(price);
+    const connection = await pool.getConnection();
+
+    try {
+      await connection.beginTransaction();
+      const [txRows] = await connection.query('SELECT * FROM transactions WHERE id = ? FOR UPDATE', [id]);
+      if (txRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Transaction not found' });
+      }
+
+      const tx = txRows[0];
+      const diffQuantity = normalizedQuantity - Number(tx.quantity);
+      const [accRows] = await connection.query('SELECT stock FROM accessories WHERE id = ? FOR UPDATE', [tx.accessoryId]);
+      if (accRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Accessory not found' });
+      }
+
+      if (tx.type === 'purchase') {
+        const resultingStock = Number(accRows[0].stock) + diffQuantity;
+        if (resultingStock < 0) {
+          await connection.rollback();
           return res.status(400).json({ error: 'Cannot reduce purchase quantity: stock would go negative. Reverse some sales first.' });
         }
-      }
-      await pool.query('UPDATE accessories SET stock = stock + ? WHERE id = ?', [diffQuantity, tx.accessoryId]);
-    } else if (tx.type === 'sale') {
-      // If sale quantity increases, stock decreases
-      if (diffQuantity > 0) {
-        const [accRows] = await pool.query('SELECT stock FROM accessories WHERE id = ?', [tx.accessoryId]);
-        if (accRows.length === 0 || accRows[0].stock < diffQuantity) {
+        await connection.query('UPDATE accessories SET stock = ? WHERE id = ?', [resultingStock, tx.accessoryId]);
+        await connection.query('UPDATE accessories SET purchasePrice = ? WHERE id = ?', [normalizedPrice, tx.accessoryId]);
+      } else if (tx.type === 'sale') {
+        const resultingStock = Number(accRows[0].stock) - diffQuantity;
+        if (resultingStock < 0) {
+          await connection.rollback();
           return res.status(400).json({ error: 'Insufficient stock to increase sale quantity' });
         }
+        await connection.query('UPDATE accessories SET stock = ? WHERE id = ?', [resultingStock, tx.accessoryId]);
       }
-      await pool.query('UPDATE accessories SET stock = stock - ? WHERE id = ?', [diffQuantity, tx.accessoryId]);
+
+      const finalCustomerName = req.body.customerName !== undefined
+        ? (typeof req.body.customerName === 'string' && req.body.customerName.trim()
+            ? req.body.customerName.trim().slice(0, 255)
+            : null)
+        : tx.customerName;
+
+      await connection.query(
+        'UPDATE transactions SET quantity = ?, price = ?, customerName = ? WHERE id = ?',
+        [normalizedQuantity, normalizedPrice, finalCustomerName, id]
+      );
+
+      await connection.commit();
+      res.json({ message: 'Transaction updated successfully' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-    
-    // 3. Update transaction row
-    const finalCustomerName = req.body.customerName !== undefined
-      ? (req.body.customerName && req.body.customerName.trim() ? req.body.customerName.trim() : null)
-      : tx.customerName;
-    await pool.query('UPDATE transactions SET quantity = ?, price = ?, customerName = ? WHERE id = ?', [quantity, price, finalCustomerName, id]);
-    
-    res.json({ message: 'Transaction updated successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Complete a multi-item sale and create one transaction per item
+app.post('/api/sales', async (req, res) => {
+  try {
+    const { items, customerName } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Add at least one item to the bill.' });
+    }
+
+    const normalizedItems = [];
+    for (const item of items) {
+      if (!item.accessoryId || !isPositiveInteger(item.quantity) || !isNonNegativeNumber(item.soldPrice)) {
+        return res.status(400).json({ error: 'Each item needs an accessory, positive quantity, and valid sold price.' });
+      }
+
+      const existing = normalizedItems.find(entry => entry.accessoryId === item.accessoryId);
+      if (existing) {
+        existing.quantity += Number(item.quantity);
+        existing.soldPrice = Number(item.soldPrice);
+      } else {
+        normalizedItems.push({
+          accessoryId: item.accessoryId,
+          quantity: Number(item.quantity),
+          soldPrice: Number(item.soldPrice)
+        });
+      }
+    }
+
+    const finalCustomerName = typeof customerName === 'string' && customerName.trim()
+      ? customerName.trim().slice(0, 255)
+      : null;
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const receiptItems = [];
+      const transactionIds = [];
+
+      for (const item of normalizedItems) {
+        const [rows] = await connection.query(
+          'SELECT id, name, stock FROM accessories WHERE id = ? FOR UPDATE',
+          [item.accessoryId]
+        );
+        if (rows.length === 0) {
+          await connection.rollback();
+          return res.status(404).json({ error: 'One or more accessories were not found.' });
+        }
+        if (Number(rows[0].stock) < item.quantity) {
+          await connection.rollback();
+          return res.status(400).json({ error: `Insufficient stock for ${rows[0].name}.` });
+        }
+
+        await connection.query(
+          'UPDATE accessories SET stock = stock - ? WHERE id = ?',
+          [item.quantity, item.accessoryId]
+        );
+
+        const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        await connection.query(
+          'INSERT INTO transactions (id, accessoryId, type, quantity, price, date, customerName) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [txId, item.accessoryId, 'sale', item.quantity, item.soldPrice, new Date(), finalCustomerName]
+        );
+
+        transactionIds.push(txId);
+        receiptItems.push({
+          itemName: rows[0].name,
+          quantity: item.quantity,
+          soldPrice: item.soldPrice
+        });
+      }
+
+      await connection.commit();
+      res.json({
+        message: 'Multi-item sale completed successfully',
+        receipt: {
+          transactionId: transactionIds[0],
+          customerName: finalCustomerName,
+          date: new Date().toISOString(),
+          items: receiptItems
+        }
+      });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

@@ -1,23 +1,28 @@
 import React, { useState } from 'react';
 import type { Accessory, Category } from '../types';
-import { Plus, Minus, Search, Trash2 } from 'lucide-react';
+import { Plus, Minus, Search, Trash2, Edit3 } from 'lucide-react';
 
 interface InventoryManagerProps {
   accessories: Accessory[];
   categories: Category[];
   onAddStock: (accessoryId: string, quantity: number, purchasePrice?: number) => void;
   onSellStock: (accessoryId: string, quantity: number, soldPrice: number, customerName?: string) => void;
+  onSellCart: (items: Array<{ accessoryId: string; quantity: number; soldPrice: number }>, customerName?: string) => void;
   onAddNewItem: (name: string, categoryId: string, initialStock: number, purchasePrice: number) => void;
   onDeleteItem: (id: string) => void;
+  onEditItem?: (id: string, name: string, categoryId: string) => void;
+  privacyMode?: boolean;
 }
 
 export const InventoryManager: React.FC<InventoryManagerProps> = ({ 
   accessories, 
   categories,
   onAddStock,
-  onSellStock,
+  onSellCart,
   onAddNewItem,
-  onDeleteItem
+  onDeleteItem,
+  onEditItem,
+  privacyMode
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -40,6 +45,15 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const [purchaseQuantity, setPurchaseQuantity] = useState('1');
   const [purchasePriceInput, setPurchasePriceInput] = useState('0.00');
 
+  // Edit Item State
+  const [editItemId, setEditItemId] = useState<string | null>(null);
+  const [editItemName, setEditItemName] = useState('');
+  const [editItemCategory, setEditItemCategory] = useState(categories[0]?.id || '');
+
+  // Cart State
+  const [cartItems, setCartItems] = useState<Array<{ accessoryId: string; quantity: number; soldPrice: number }>>([]);
+  const [addItemAccessoryId, setAddItemAccessoryId] = useState('');
+
   const filteredAccessories = accessories.filter(item => {
     const matchesCategory = selectedCategory === 'all' || item.categoryId === selectedCategory;
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
@@ -59,11 +73,30 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const handleSaleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!saleAccessoryId) return;
-    onSellStock(saleAccessoryId, parseInt(saleQuantity, 10) || 1, parseFloat(salePrice) || 0, saleCustomerName.trim() || undefined);
+
+    const accessory = accessories.find(item => item.id === saleAccessoryId);
+    if (!accessory) return;
+
+    const quantity = parseInt(saleQuantity, 10) || 1;
+    if (quantity < 1) return;
+    const soldPrice = parseFloat(salePrice);
+    if (!Number.isFinite(soldPrice) || soldPrice < 0) return;
+    const nextCart = [...cartItems];
+    const existingIndex = nextCart.findIndex(item => item.accessoryId === saleAccessoryId);
+
+    if (existingIndex >= 0) {
+      const combinedQuantity = nextCart[existingIndex].quantity + quantity;
+      nextCart[existingIndex] = {
+        accessoryId: saleAccessoryId,
+        quantity: Math.min(combinedQuantity, accessory.stock),
+        soldPrice
+      };
+    } else {
+      nextCart.push({ accessoryId: saleAccessoryId, quantity: Math.min(quantity, accessory.stock), soldPrice });
+    }
+
+    setCartItems(nextCart);
     setSaleAccessoryId(null);
-    setSaleQuantity('1');
-    setSalePrice('0.00');
-    setSaleCustomerName('');
   };
 
   const handlePurchaseSubmit = (e: React.FormEvent) => {
@@ -75,20 +108,65 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setPurchasePriceInput('0.00');
   };
 
+  const handleEditItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editItemId || !editItemName || !editItemCategory || !onEditItem) return;
+    onEditItem(editItemId, editItemName, editItemCategory);
+    setEditItemId(null);
+    setEditItemName('');
+    setEditItemCategory(categories[0]?.id || '');
+  };
+
+  const handleQuantityChange = (item: Accessory, quantity: number) => {
+    if (quantity < 1) {
+      handleRemoveFromCart(item);
+    } else {
+      const safeQuantity = Math.min(quantity, item.stock);
+      setCartItems(cartItems.map(i => i.accessoryId === item.id ? { ...i, quantity: safeQuantity } : i));
+    }
+  };
+
+  const handleCartSaleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    proceedToBill();
+  };
+
+  const handleRemoveFromCart = (item: Accessory) => {
+    setCartItems(cartItems.filter(i => i.accessoryId !== item.id));
+  };
+
+  const addAnotherItem = () => {
+    if (!addItemAccessoryId) return;
+    setSaleAccessoryId(addItemAccessoryId);
+    setSaleQuantity('1');
+    setSalePrice('0.00');
+  };
+
+  const proceedToBill = () => {
+    if (cartItems.length === 0) return;
+    if (privacyMode && !saleCustomerName.trim()) return;
+    onSellCart(cartItems, saleCustomerName.trim() || undefined);
+    setCartItems([]);
+    setSaleAccessoryId(null);
+    setSaleCustomerName('');
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <h2 className="text-3xl font-light text-brand-light tracking-wide">Inventory Management</h2>
-        <button 
-          onClick={() => setShowAddItem(!showAddItem)}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus size={18} />
-          Add New Accessory
-        </button>
+        {!privacyMode && (
+          <button
+            onClick={() => setShowAddItem(!showAddItem)}
+            className="btn-primary flex items-center gap-2"
+          >
+            <Plus size={18} />
+            Add New Accessory
+          </button>
+        )}
       </div>
 
-      {showAddItem && (
+      {!privacyMode && showAddItem && (
         <form onSubmit={handleAddNewItem} className="bg-brand-dark/40 backdrop-blur-xl border border-brand-cyan/20 shadow-[0_0_15px_rgba(0,212,255,0.05)] p-6 rounded-2xl flex flex-col md:flex-row gap-4 items-end animate-fade-in">
           <div className="flex-1 w-full">
             <label className="block text-sm text-brand-silver mb-1">Accessory Name</label>
@@ -177,9 +255,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             <thead>
               <tr className="bg-brand-darkest/80 border-b border-brand-cyan/20">
                 <th className="p-4 text-brand-silver font-medium">Accessory Name</th>
-                <th className="p-4 text-brand-silver font-medium">Category</th>
-                <th className="p-4 text-brand-silver font-medium">Stock Level</th>
-                <th className="p-4 text-brand-silver font-medium text-right">Quick Actions</th>
+                {!privacyMode && <th className="p-4 text-brand-silver font-medium">Category</th>}
+                {!privacyMode && <th className="p-4 text-brand-silver font-medium">Stock Level</th>}
+                {!privacyMode && <th className="p-4 text-brand-silver font-medium text-right">Quick Actions</th>}
+                {privacyMode && <th className="p-4 text-brand-silver font-medium">Pieces Left</th>}
+                {privacyMode && <th className="p-4 text-brand-silver font-medium text-right">Sale</th>}
               </tr>
             </thead>
             <tbody>
@@ -187,52 +267,92 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 filteredAccessories.map((item) => (
                   <tr key={item.id} className="border-b border-white/5 hover:bg-brand-cyan/5 transition-colors">
                     <td className="p-4 text-brand-light font-medium">{item.name}</td>
-                    <td className="p-4 text-brand-silver">
-                      {categories.find(c => c.id === item.categoryId)?.name || 'Unknown'}
-                    </td>
-                    <td className="p-4">
-                      <span className={`px-3 py-1 rounded-lg border text-sm font-bold shadow-[0_0_8px_rgba(0,0,0,0.5)] ${item.stock < 2 ? 'bg-red-500/10 text-red-400 border-red-500/30' : 'bg-brand-cyan/10 text-brand-cyan border-brand-cyan/30 shadow-[0_0_8px_rgba(0,212,255,0.1)]'}`}>
-                        {item.stock} in stock
-                      </span>
-                    </td>
-                    <td className="p-4 flex justify-end gap-2">
-                      <button 
-                        onClick={() => {
-                          const existingAcc = accessories.find(a => a.id === item.id);
-                          setPurchaseAccessoryId(item.id);
-                          setPurchaseQuantity('1');
-                          setPurchasePriceInput(existingAcc?.purchasePrice ? existingAcc.purchasePrice.toString() : '0.00');
-                        }}
-                        className="p-2 rounded-lg bg-brand-cyan/10 border border-brand-cyan/30 text-brand-cyan hover:bg-brand-cyan hover:text-brand-darkest shadow-[0_0_5px_rgba(0,212,255,0.2)] transition-all"
-                        title="Add to stock"
-                      >
-                        <Plus size={16} />
-                      </button>
-                      <button 
-                        onClick={() => {
-                          setSaleAccessoryId(item.id);
-                          setSaleQuantity('1');
-                          setSalePrice('0.00');
-                          setSaleCustomerName('');
-                        }}
-                        className="p-2 rounded-lg bg-brand-darkest border border-brand-silver/20 text-brand-silver hover:bg-brand-dark hover:text-brand-light transition-all"
-                        disabled={item.stock === 0}
-                        title="Sell stock"
-                      >
-                        <Minus size={16} />
-                      </button>
-                      <button 
-                        onClick={() => {
-                          if (window.confirm('Are you sure you want to delete this accessory?')) {
-                            onDeleteItem(item.id);
-                          }
-                        }}
-                        className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-brand-darkest shadow-[0_0_5px_rgba(239,68,68,0.2)] transition-all ml-2"
-                        title="Delete accessory"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </td>
+                    {privacyMode ? (
+                      <td className="p-4">
+                        <span className={`px-3 py-1 rounded-lg border text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
+                          {item.stock === 0
+                            ? 'Out of stock'
+                            : `${item.stock} ${item.stock === 1 ? 'piece' : 'pieces'} left${item.stock < 2 ? ' — Low Stock' : ''}`}
+                        </span>
+                      </td>
+                    ) : (
+                      <>
+                        <td className="p-4 text-brand-silver">
+                          {categories.find(c => c.id === item.categoryId)?.name || 'Unknown'}
+                        </td>
+                        <td className="p-4">
+                          <span className={`px-3 py-1 rounded-lg border text-sm font-bold ${item.stock < 2 ? 'bg-red-500/10 text-red-400 border-red-500/30' : 'bg-brand-cyan/10 text-brand-cyan border-brand-cyan/30'}`}>
+                            {item.stock} in stock
+                          </span>
+                        </td>
+                      </>
+                    )}
+                    {!privacyMode ? (
+                      <td className="p-4 flex justify-end gap-2">
+                        <button
+                          onClick={() => {
+                            const existingAcc = accessories.find(a => a.id === item.id);
+                            setPurchaseAccessoryId(item.id);
+                            setPurchaseQuantity('1');
+                            setPurchasePriceInput(existingAcc?.purchasePrice ? existingAcc.purchasePrice.toString() : '0.00');
+                          }}
+                          className="p-2 rounded-lg bg-brand-cyan/10 border border-brand-cyan/30 text-brand-cyan hover:bg-brand-cyan hover:text-brand-darkest"
+                          title="Add to stock"
+                        >
+                          <Plus size={16} />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setSaleAccessoryId(item.id);
+                            setSaleQuantity('1');
+                            setSalePrice('0.00');
+                            setSaleCustomerName('');
+                          }}
+                          className="p-2 rounded-lg bg-brand-darkest border border-brand-silver/20 text-brand-silver hover:bg-brand-dark hover:text-brand-light"
+                          disabled={item.stock === 0}
+                          title="Sell stock"
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <button
+                          onClick={() => {
+                            setEditItemId(item.id);
+                            setEditItemName(item.name);
+                            setEditItemCategory(item.categoryId);
+                          }}
+                          className="p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-500"
+                          title="Edit accessory"
+                        >
+                          <Edit3 size={16} />
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (window.confirm('Are you sure you want to delete this accessory?')) onDeleteItem(item.id);
+                          }}
+                          className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400"
+                          title="Delete accessory"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    ) : (
+                      <td className="p-4 text-right">
+                        <button
+                          onClick={() => {
+                            setSaleAccessoryId(item.id);
+                            setSaleQuantity('1');
+                            setSalePrice('0.00');
+                            setSaleCustomerName('');
+                          }}
+                          className="inline-flex items-center gap-2 rounded-lg border border-brand-cyan/40 bg-brand-cyan/10 px-3 py-2 text-brand-cyan hover:bg-brand-cyan hover:text-brand-darkest"
+                          disabled={item.stock === 0}
+                          title={item.stock === 0 ? 'Out of stock' : 'Record sale'}
+                        >
+                          <Minus size={16} />
+                          {item.stock === 0 ? 'Out of stock' : 'Sell'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               ) : (
@@ -281,13 +401,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-sm text-brand-silver mb-1">Customer Name <span className="text-brand-cyan/60">(optional)</span></label>
+                <label className="block text-sm text-brand-silver mb-1">
+                  Customer Name {privacyMode ? <span className="text-red-400">(required)</span> : <span className="text-brand-cyan/60">(optional)</span>}
+                </label>
                 <input 
                   type="text"
                   value={saleCustomerName}
                   onChange={e => setSaleCustomerName(e.target.value)}
                   className="glass-input w-full"
                   placeholder="e.g. Ahmed Khan"
+                  required={privacyMode}
                 />
               </div>
               <div className="flex gap-3 justify-end mt-6">
@@ -302,7 +425,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   type="submit" 
                   className="btn-primary py-2"
                 >
-                  Confirm Sale
+                  Add to Bill
                 </button>
               </div>
             </form>
@@ -311,7 +434,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
 
       {/* Purchase Modal */}
-      {purchaseAccessoryId && (
+      {!privacyMode && purchaseAccessoryId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-sm w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
             <h3 className="text-xl font-medium text-brand-light mb-4">Add Stock</h3>
@@ -355,6 +478,133 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   className="btn-primary py-2"
                 >
                   Confirm Purchase
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Item Modal */}
+      {!privacyMode && editItemId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-sm w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
+            <h3 className="text-xl font-medium text-brand-light mb-4">Edit Accessory</h3>
+            <form onSubmit={handleEditItem} className="space-y-4">
+              <div>
+                <label className="block text-sm text-brand-silver mb-1">Accessory Name</label>
+                <input 
+                  type="text" 
+                  value={editItemName}
+                  onChange={e => setEditItemName(e.target.value)}
+                  className="glass-input w-full"
+                  placeholder="e.g. Chrome Hard Case"
+                  required
+                />
+              </div>
+              <div className="w-full">
+                <label className="block text-sm text-brand-silver mb-1">Category</label>
+                <select 
+                  value={editItemCategory}
+                  onChange={e => setEditItemCategory(e.target.value)}
+                  className="glass-input w-full text-brand-light bg-brand-darkest appearance-none"
+                >
+                  {categories.map(cat => (
+                    <option key={cat.id} value={cat.id} className="bg-brand-dark text-brand-light">{cat.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-3 justify-end mt-6">
+                <button 
+                  type="button" 
+                  onClick={() => setEditItemId(null)}
+                  className="px-4 py-2 rounded-lg border border-brand-silver/20 text-brand-silver hover:bg-white/5 transition-all"
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="submit" 
+                  className="btn-primary py-2"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Cart / Billing Modal */}
+      {cartItems.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-lg w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
+            <h3 className="text-xl font-medium text-brand-light mb-4">Customer Bill</h3>
+            <form onSubmit={handleCartSaleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm text-brand-silver mb-1">Customer Name <span className="text-red-400">(required)</span></label>
+                <input
+                  type="text"
+                  value={saleCustomerName}
+                  onChange={e => setSaleCustomerName(e.target.value)}
+                  className="glass-input w-full"
+                  placeholder="e.g. Ahmed Khan"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {cartItems.map(item => {
+                  const accessory = accessories.find(a => a.id === item.accessoryId);
+                  return (
+                    <div key={item.accessoryId} className="flex justify-between items-center p-3 bg-brand-darkest rounded-lg border border-brand-cyan/20">
+                      <div>
+                        <p className="text-brand-light font-medium">{accessory?.name || 'Unknown Item'}</p>
+                        <p className="text-brand-silver text-sm">{item.quantity} × PKR {item.soldPrice.toFixed(2)}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => handleQuantityChange(accessory!, item.quantity - 1)} className="p-2 rounded-lg border border-red-500/30 text-red-400" title="Decrease quantity">
+                          <Minus size={16} />
+                        </button>
+                        <span className="text-brand-light font-bold">{item.quantity}</span>
+                        <button type="button" onClick={() => handleQuantityChange(accessory!, item.quantity + 1)} className="p-2 rounded-lg border border-brand-cyan/30 text-brand-cyan" title="Increase quantity">
+                          <Plus size={16} />
+                        </button>
+                        <button type="button" onClick={() => handleRemoveFromCart(accessory!)} className="p-2 rounded-lg border border-red-500/30 text-red-400" title="Remove item">
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col gap-4">
+                <div>
+                  <label className="block text-sm text-brand-silver mb-1">Add another available item</label>
+                  <div className="flex gap-2">
+                    <select
+                      value={addItemAccessoryId}
+                      onChange={e => setAddItemAccessoryId(e.target.value)}
+                      className="glass-input w-full text-brand-light bg-brand-darkest"
+                    >
+                      <option value="" className="bg-brand-dark">Select an item</option>
+                      {accessories.filter(item => item.stock > 0).map(item => (
+                        <option key={item.id} value={item.id} className="bg-brand-dark">
+                          {item.name} — {item.stock} available
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" onClick={addAnotherItem} className="btn-secondary whitespace-nowrap">Add Item</button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => setCartItems([])} className="px-4 py-2 rounded-lg border border-brand-silver/20 text-brand-silver">
+                  Clear Bill
+                </button>
+                <button type="submit" className="btn-primary py-2">
+                  Proceed to Bill
                 </button>
               </div>
             </form>

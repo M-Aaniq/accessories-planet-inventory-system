@@ -44,6 +44,17 @@ async function migrate() {
       }
     }
 
+    try {
+      await connection.query('CREATE INDEX idx_transactions_date ON transactions (date);');
+      console.log('Added transaction date index.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_KEYNAME') {
+        console.log('Transaction date index already exists.');
+      } else {
+        throw e;
+      }
+    }
+
     console.log('Migrations complete!');
     process.exit(0);
   } catch (error) {
