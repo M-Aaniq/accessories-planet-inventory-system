@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import type { Accessory, Transaction } from '../types';
-import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit } from 'lucide-react';
+import type { Accessory, Category, Transaction } from '../types';
+import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search } from 'lucide-react';
 
 interface DashboardProps {
   accessories: Accessory[];
+  categories: Category[];
   transactions: Transaction[];
   summary: {
     totalTransactions: number;
@@ -14,13 +15,65 @@ interface DashboardProps {
   privacyMode?: boolean;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions, summary, onEditTransaction, privacyMode = false }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, transactions, summary, onEditTransaction, privacyMode = false }) => {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editQuantity, setEditQuantity] = useState('1');
   const [editPrice, setEditPrice] = useState('0.00');
   const [editCustomerName, setEditCustomerName] = useState('');
+  const [productSearch, setProductSearch] = useState('');
+  const [searchCategoryId, setSearchCategoryId] = useState('all');
   const totalStock = accessories.reduce((sum, item) => sum + item.stock, 0);
   const lowStockItems = accessories.filter(item => item.stock < 2);
+  const categoryNames = new Map(categories.map(category => [category.id, category.name]));
+  const searchTerm = productSearch.trim().toLowerCase();
+  const filteredAccessories = accessories.filter(item => {
+    const categoryName = categoryNames.get(item.categoryId) || '';
+    const matchesCategory = searchCategoryId === 'all' || item.categoryId === searchCategoryId;
+    const matchesSearch = item.name.toLowerCase().includes(searchTerm) || categoryName.toLowerCase().includes(searchTerm);
+    return matchesCategory && matchesSearch;
+  });
+  const productSearchField = (
+    <div className="flex w-full max-w-3xl flex-col gap-3 sm:flex-row">
+      <div className="relative min-w-0 flex-1">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-cyan/50" size={18} />
+        <input
+          type="search"
+          aria-label="Search products by name or category"
+          placeholder="Search products by name or category..."
+          value={productSearch}
+          onChange={event => setProductSearch(event.target.value)}
+          className="glass-input w-full pl-10"
+        />
+      </div>
+      <select
+        aria-label="Filter products by category"
+        value={searchCategoryId}
+        onChange={event => setSearchCategoryId(event.target.value)}
+        className="glass-input w-full appearance-none bg-brand-darkest text-sm text-brand-light sm:w-56"
+      >
+        <option value="all" className="bg-brand-dark">All Categories</option>
+        {categories.map(category => (
+          <option key={category.id} value={category.id} className="bg-brand-dark">{category.name}</option>
+        ))}
+      </select>
+    </div>
+  );
+  const renderProductRows = (items: Accessory[]) => items.map(item => (
+    <div key={item.id} className="flex items-center justify-between gap-4 p-5">
+      <div>
+        <p className="flex flex-wrap items-baseline gap-x-2 font-medium text-brand-light">
+          <span>{item.name}</span>
+          <span className="text-sm font-normal text-brand-cyan/80">
+            ({categoryNames.get(item.categoryId) || 'Uncategorized'})
+          </span>
+        </p>
+        <p className="mt-1 text-xs text-brand-silver">{item.stock} {item.stock === 1 ? 'piece' : 'pieces'} available</p>
+      </div>
+      <p className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
+        {item.stock === 0 ? 'Out of stock' : item.stock < 2 ? 'Low Stock' : 'Available'}
+      </p>
+    </div>
+  ));
   
   const recentTransactions = transactions;
   const { totalRevenue, costOfGoodsSold } = summary;
@@ -35,23 +88,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
     return (
       <div className="space-y-6 animate-fade-in">
         <h2 className="text-3xl font-light text-brand-light tracking-wide">Available Products</h2>
+        {productSearchField}
         <div className="glass-panel overflow-hidden">
-          {accessories.length > 0 ? (
-            <div className="divide-y divide-white/5">
-              {accessories.map(item => (
-                <div key={item.id} className="flex items-center justify-between gap-4 p-5">
-                  <div>
-                    <p className="font-medium text-brand-light">{item.name}</p>
-                    <p className="mt-1 text-xs text-brand-silver">{item.stock} {item.stock === 1 ? 'piece' : 'pieces'} available</p>
-                  </div>
-                  <p className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
-                    {item.stock === 0 ? 'Out of stock' : item.stock < 2 ? 'Low Stock' : 'Available'}
-                  </p>
-                </div>
-              ))}
-            </div>
+          {filteredAccessories.length > 0 ? (
+            <div className="divide-y divide-white/5">{renderProductRows(filteredAccessories)}</div>
           ) : (
-            <p className="p-8 text-center text-brand-silver">No products available.</p>
+            <p className="p-8 text-center text-brand-silver">
+              {accessories.length > 0 ? 'No products match your search.' : 'No products available.'}
+            </p>
           )}
         </div>
       </div>
@@ -66,6 +110,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, transactions,
           Last updated: {new Date().toLocaleDateString()}
         </div>
       </div>
+
+      {productSearchField}
+      {(searchTerm || searchCategoryId !== 'all') && (
+        <div className="glass-panel overflow-hidden">
+          {filteredAccessories.length > 0 ? (
+            <div className="divide-y divide-white/5">{renderProductRows(filteredAccessories)}</div>
+          ) : (
+            <p className="p-8 text-center text-brand-silver">No products match your search.</p>
+          )}
+        </div>
+      )}
 
       {/* Financial Overview */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">

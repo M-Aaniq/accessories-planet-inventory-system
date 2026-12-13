@@ -170,14 +170,13 @@ Simply double-click **`Start Accessories Planet.bat`** located in the root proje
 3. Starts backend server on `http://localhost:5000` and frontend Vite server on `http://localhost:5173`.
 4. Opens the app after both servers are ready.
 
-To unlock privacy mode, configure the Windows environment variable `ACCESSORIES_PRIVACY_PASSWORD` with a password of your choice. For example, in PowerShell, set it for the current session before launching:
+Configure the owner password once by running this from the project folder in PowerShell:
 
 ```powershell
-$env:ACCESSORIES_PRIVACY_PASSWORD = 'choose-a-strong-password'
-& '.\Start Accessories Planet.bat'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\Configure Privacy Password.ps1'
 ```
 
-For desktop launches, configure it as a Windows user environment variable and restart your sign-in session. The password is not stored in the repository.
+The script securely prompts for and confirms your password, then saves it as a Windows user environment variable. Restart the backend before unlocking. It reads the saved setting directly, so launches from Explorer and desktop shortcuts work without requiring sign-out. The password is not stored in the repository.
 
 ---
 

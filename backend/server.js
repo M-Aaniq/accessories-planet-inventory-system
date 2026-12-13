@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const mysql = require('mysql2/promise');
+const { execFileSync } = require('child_process');
 
 const app = express();
 const PORT = 5000;
@@ -42,10 +43,31 @@ const formatTransaction = (row) => ({
 const isPositiveInteger = (value) => Number.isInteger(Number(value)) && Number(value) > 0;
 const isNonNegativeNumber = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
 
+const getPrivacyPassword = () => {
+  if (process.env.ACCESSORIES_PRIVACY_PASSWORD) {
+    return process.env.ACCESSORIES_PRIVACY_PASSWORD;
+  }
+  if (process.platform !== 'win32') return undefined;
+
+  try {
+    const output = execFileSync('reg.exe', [
+      'query',
+      'HKCU\\Environment',
+      '/v',
+      'ACCESSORIES_PRIVACY_PASSWORD'
+    ], { encoding: 'utf8', windowsHide: true });
+    const match = output.match(/^\s*ACCESSORIES_PRIVACY_PASSWORD\s+REG_(?:SZ|EXPAND_SZ)\s+(.*)$/m);
+    return match ? match[1] : undefined;
+  } catch (error) {
+    if (error.status === 1 && !error.stderr) return undefined;
+    throw error;
+  }
+};
+
 // --- API ROUTES ---
 
 app.post('/api/privacy/verify', (req, res) => {
-  const ownerPassword = process.env.ACCESSORIES_PRIVACY_PASSWORD;
+  const ownerPassword = getPrivacyPassword();
   if (!ownerPassword) {
     return res.status(503).json({ error: 'Set ACCESSORIES_PRIVACY_PASSWORD in your environment to unlock privacy mode.' });
   }

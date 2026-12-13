@@ -312,6 +312,7 @@ function App() {
         {activeTab === 'dashboard' && (
           <Dashboard
             accessories={accessories}
+            categories={categories}
             transactions={dashboardData.recentTransactions}
             summary={dashboardData.summary}
             onEditTransaction={handleEditTransaction}
