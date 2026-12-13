@@ -256,6 +256,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               <tr className="bg-brand-darkest/80 border-b border-brand-cyan/20">
                 <th className="p-4 text-brand-silver font-medium">Accessory Name</th>
                 {!privacyMode && <th className="p-4 text-brand-silver font-medium">Category</th>}
+                {!privacyMode && <th className="p-4 text-brand-silver font-medium text-right">Purchase Rate</th>}
                 {!privacyMode && <th className="p-4 text-brand-silver font-medium">Stock Level</th>}
                 {!privacyMode && <th className="p-4 text-brand-silver font-medium text-right">Quick Actions</th>}
                 {privacyMode && <th className="p-4 text-brand-silver font-medium">Pieces Left</th>}
@@ -279,6 +280,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                       <>
                         <td className="p-4 text-brand-silver">
                           {categories.find(c => c.id === item.categoryId)?.name || 'Unknown'}
+                        </td>
+                        <td className="p-4 text-right text-brand-light">
+                          PKR {(item.purchasePrice || 0).toFixed(2)}
                         </td>
                         <td className="p-4">
                           <span className={`px-3 py-1 rounded-lg border text-sm font-bold ${item.stock < 2 ? 'bg-red-500/10 text-red-400 border-red-500/30' : 'bg-brand-cyan/10 text-brand-cyan border-brand-cyan/30'}`}>
@@ -357,7 +361,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4} className="p-8 text-center text-brand-silver">
+                  <td colSpan={privacyMode ? 3 : 5} className="p-8 text-center text-brand-silver">
                     No accessories found matching your criteria.
                   </td>
                 </tr>
