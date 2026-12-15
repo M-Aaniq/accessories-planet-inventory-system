@@ -85,7 +85,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
       className="btn-primary flex items-center justify-center gap-2 whitespace-nowrap"
     >
       <ShoppingCart size={18} />
-      Sell a product
+      Sell the product
     </button>
   );
 
