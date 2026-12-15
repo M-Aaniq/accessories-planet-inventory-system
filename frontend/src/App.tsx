@@ -315,6 +315,7 @@ function App() {
             categories={categories}
             transactions={dashboardData.recentTransactions}
             summary={dashboardData.summary}
+            onGoToInventory={() => handleTabChange('inventory')}
             onEditTransaction={handleEditTransaction}
             privacyMode={privacyMode}
           />

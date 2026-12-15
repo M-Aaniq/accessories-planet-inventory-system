@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { Accessory, Category, Transaction } from '../types';
-import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search } from 'lucide-react';
+import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search, ShoppingCart } from 'lucide-react';
 
 interface DashboardProps {
   accessories: Accessory[];
@@ -11,11 +11,12 @@ interface DashboardProps {
     totalRevenue: number;
     costOfGoodsSold: number;
   };
+  onGoToInventory: () => void;
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
   privacyMode?: boolean;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, transactions, summary, onEditTransaction, privacyMode = false }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, transactions, summary, onGoToInventory, onEditTransaction, privacyMode = false }) => {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editQuantity, setEditQuantity] = useState('1');
   const [editPrice, setEditPrice] = useState('0.00');
@@ -77,6 +78,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
   
   const recentTransactions = transactions;
   const { totalRevenue, costOfGoodsSold } = summary;
+  const sellProductButton = (
+    <button
+      type="button"
+      onClick={onGoToInventory}
+      className="btn-primary flex items-center justify-center gap-2 whitespace-nowrap"
+    >
+      <ShoppingCart size={18} />
+      Sell a product
+    </button>
+  );
 
   // Total value of items currently sitting in stock
   const inventoryValue = accessories.reduce((sum, item) => sum + (item.stock * (item.purchasePrice || 0)), 0);
@@ -87,7 +98,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
   if (privacyMode) {
     return (
       <div className="space-y-6 animate-fade-in">
-        <h2 className="text-3xl font-light text-brand-light tracking-wide">Available Products</h2>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-3xl font-light text-brand-light tracking-wide">Available Products</h2>
+          {sellProductButton}
+        </div>
         {productSearchField}
         <div className="glass-panel overflow-hidden">
           {filteredAccessories.length > 0 ? (
@@ -104,10 +118,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
 
   return (
     <div className="space-y-8 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-3xl font-light text-brand-light tracking-wide">Overview</h2>
-        <div className="text-sm text-brand-silver">
-          Last updated: {new Date().toLocaleDateString()}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="text-sm text-brand-silver">
+            Last updated: {new Date().toLocaleDateString()}
+          </div>
+          {sellProductButton}
         </div>
       </div>
 
