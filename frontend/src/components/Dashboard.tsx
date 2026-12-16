@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Accessory, Category, Transaction } from '../types';
 import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search, ShoppingCart } from 'lucide-react';
+import { matchesSearchTerms } from '../utils/search';
 
 interface DashboardProps {
   accessories: Accessory[];
@@ -26,11 +27,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
   const totalStock = accessories.reduce((sum, item) => sum + item.stock, 0);
   const lowStockItems = accessories.filter(item => item.stock < 2);
   const categoryNames = new Map(categories.map(category => [category.id, category.name]));
-  const searchTerm = productSearch.trim().toLowerCase();
   const filteredAccessories = accessories.filter(item => {
     const categoryName = categoryNames.get(item.categoryId) || '';
     const matchesCategory = searchCategoryId === 'all' || item.categoryId === searchCategoryId;
-    const matchesSearch = item.name.toLowerCase().includes(searchTerm) || categoryName.toLowerCase().includes(searchTerm);
+    const matchesSearch = matchesSearchTerms(productSearch, item.name, categoryName);
     return matchesCategory && matchesSearch;
   });
   const productSearchField = (
@@ -129,7 +129,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
       </div>
 
       {productSearchField}
-      {(searchTerm || searchCategoryId !== 'all') && (
+      {(productSearch.trim() || searchCategoryId !== 'all') && (
         <div className="glass-panel overflow-hidden">
           {filteredAccessories.length > 0 ? (
             <div className="divide-y divide-white/5">{renderProductRows(filteredAccessories)}</div>

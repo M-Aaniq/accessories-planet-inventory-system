@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import type { Accessory, Category, Transaction } from '../types';
-import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle, Share2 } from 'lucide-react';
+import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle, Share2, RotateCcw } from 'lucide-react';
+import { matchesSearchTerms } from '../utils/search';
 
 interface SoldHistoryProps {
   accessories: Accessory[];
@@ -8,6 +9,7 @@ interface SoldHistoryProps {
   transactions: Transaction[];
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
   onShareReceipt?: (transaction: Transaction, itemName: string) => void | Promise<void>;
+  onUndoSale?: (id: string) => void | Promise<void>;
   privacyMode?: boolean;
 }
 
@@ -24,6 +26,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
   transactions,
   onEditTransaction,
   onShareReceipt,
+  onUndoSale,
   privacyMode = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -32,6 +35,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [editState, setEditState] = useState<EditState | null>(null);
+  const [undoingTxId, setUndoingTxId] = useState<string | null>(null);
 
   // Only sale transactions, sorted newest first
   const salesOnly = useMemo(() =>
@@ -54,10 +58,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
     return salesOnly.filter(tx => {
       const item = accessories.find(a => a.id === tx.accessoryId);
 
-      const matchesSearch =
-        !searchQuery ||
-        item?.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        tx.customerName?.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch = matchesSearchTerms(searchQuery, item?.name, tx.customerName);
 
       const matchesCustomer =
         !filterCustomer ||
@@ -114,6 +115,19 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
       editState.customerName.trim() || undefined
     );
     setEditState(null);
+  };
+
+  const undoSale = async (tx: Transaction, itemName: string) => {
+    if (!onUndoSale || !window.confirm(`Undo the sale of ${tx.quantity} ${itemName}? The item will be returned to stock.`)) {
+      return;
+    }
+
+    setUndoingTxId(tx.id);
+    try {
+      await onUndoSale(tx.id);
+    } finally {
+      setUndoingTxId(null);
+    }
   };
 
   // Get the tx being edited (for the preview panel in modal)
@@ -262,7 +276,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Rate</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Total Sale</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Profit</th>
-                  {!privacyMode && (onEditTransaction || onShareReceipt) && (
+                  {!privacyMode && (onEditTransaction || onShareReceipt || onUndoSale) && (
                     <th className="p-4 text-brand-silver font-medium text-sm text-center">Actions</th>
                   )}
                 </tr>
@@ -344,7 +358,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                           {privacyMode ? '***' : `${profit >= 0 ? '+' : ''}PKR ${profit.toFixed(2)}`}
                         </span>
                       </td>
-                      {!privacyMode && (onEditTransaction || onShareReceipt) && (
+                      {!privacyMode && (onEditTransaction || onShareReceipt || onUndoSale) && (
                         <td className="p-4 text-center">
                           <div className="flex items-center justify-center gap-2">
                             {onEditTransaction && (
@@ -371,6 +385,17 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                                 Share PDF
                               </button>
                             )}
+                            {onUndoSale && (
+                              <button
+                                onClick={() => void undoSale(tx, item?.name || 'Deleted Item')}
+                                disabled={undoingTxId === tx.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 hover:border-red-500/60 transition-all disabled:cursor-wait disabled:opacity-60"
+                                title="Undo this sale and restore the item to stock"
+                              >
+                                <RotateCcw size={12} />
+                                {undoingTxId === tx.id ? 'Undoing…' : 'Undo Sale'}
+                              </button>
+                            )}
                           </div>
                         </td>
                       )}
@@ -391,7 +416,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                   <td className={`p-4 text-right font-bold text-sm ${privacyMode ? 'text-brand-silver' : totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                     {privacyMode ? '***' : `${totalProfit >= 0 ? '+' : ''}PKR ${totalProfit.toFixed(2)}`}
                   </td>
-                  {!privacyMode && (onEditTransaction || onShareReceipt) && <td className="p-4" />}
+                  {!privacyMode && (onEditTransaction || onShareReceipt || onUndoSale) && <td className="p-4" />}
                 </tr>
               </tfoot>
             </table>

@@ -465,6 +465,56 @@ app.put('/api/transactions/:id', async (req, res) => {
   }
 });
 
+// Undo a sale and restore its quantity to stock
+app.delete('/api/transactions/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [txRows] = await connection.query(
+        'SELECT accessoryId, type, quantity FROM transactions WHERE id = ? FOR UPDATE',
+        [id]
+      );
+      if (txRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Transaction not found.' });
+      }
+
+      const transaction = txRows[0];
+      if (transaction.type !== 'sale') {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Only sale transactions can be undone.' });
+      }
+
+      const [accessoryRows] = await connection.query(
+        'SELECT id FROM accessories WHERE id = ? FOR UPDATE',
+        [transaction.accessoryId]
+      );
+      if (accessoryRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Accessory not found.' });
+      }
+
+      await connection.query(
+        'UPDATE accessories SET stock = stock + ? WHERE id = ?',
+        [transaction.quantity, transaction.accessoryId]
+      );
+      await connection.query('DELETE FROM transactions WHERE id = ?', [id]);
+
+      await connection.commit();
+      res.json({ message: 'Sale undone and stock restored successfully.' });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Complete a multi-item sale and create one transaction per item
 app.post('/api/sales', async (req, res) => {
   try {

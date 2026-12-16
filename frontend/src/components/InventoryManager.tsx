@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Accessory, Category } from '../types';
 import { Plus, Minus, Search, Trash2, Edit3 } from 'lucide-react';
+import { matchesSearchTerms } from '../utils/search';
 
 interface InventoryManagerProps {
   accessories: Accessory[];
@@ -56,7 +57,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   const filteredAccessories = accessories.filter(item => {
     const matchesCategory = selectedCategory === 'all' || item.categoryId === selectedCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = matchesSearchTerms(searchQuery, item.name);
     return matchesCategory && matchesSearch;
   });
 

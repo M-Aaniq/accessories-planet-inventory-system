@@ -136,6 +136,16 @@ function App() {
     }
   };
 
+  const handleUndoSale = async (txId: string) => {
+    try {
+      await apiRequest(`/transactions/${txId}`, { method: 'DELETE' });
+      await fetchData();
+      if (activeTab === 'soldHistory') await fetchTransactions();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Failed to undo sale.');
+    }
+  };
+
   const handleAddCategory = async (name: string) => {
     try {
       await apiRequest('/categories', {
@@ -507,6 +517,7 @@ function App() {
             transactions={transactions}
             onEditTransaction={handleEditTransaction}
             onShareReceipt={handleShareSaleReceipt}
+            onUndoSale={handleUndoSale}
             privacyMode={privacyMode}
           />
         )}
