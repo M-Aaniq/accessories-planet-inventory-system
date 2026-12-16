@@ -18,6 +18,13 @@ interface DashboardData {
   recentTransactions: Transaction[];
 }
 
+interface ReceiptData {
+  transactionId: string;
+  customerName: string | null;
+  date: string;
+  items: Array<{ itemName: string; quantity: number; soldPrice: number }>;
+}
+
 function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [accessories, setAccessories] = useState<Accessory[]>([]);
@@ -31,12 +38,7 @@ function App() {
   const [showPrivacyPrompt, setShowPrivacyPrompt] = useState(false);
   const [privacyPassword, setPrivacyPassword] = useState('');
   const [privacyError, setPrivacyError] = useState('');
-  const [receipt, setReceipt] = useState<{
-    transactionId: string;
-    customerName: string | null;
-    date: string;
-    items: Array<{ itemName: string; quantity: number; soldPrice: number }>;
-  } | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // Fetch initial data
   useEffect(() => {
@@ -247,58 +249,213 @@ function App() {
     }
   };
 
-  const createReceiptPdf = async () => {
-    if (!receipt) throw new Error('No receipt available');
+  const createReceiptPdf = async (receiptData: ReceiptData) => {
     const { jsPDF } = await import('jspdf');
-    const doc = new jsPDF();
-    doc.setFontSize(16);
-    doc.text('Accessories Planet', 14, 18);
-    doc.setFontSize(11);
-    doc.text('Customer Receipt', 14, 26);
-    doc.text(new Date(receipt.date).toLocaleString(), 14, 34);
+    const logo = new Image();
+    const logoData = await new Promise<string>((resolve, reject) => {
+      logo.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 420;
+        canvas.height = 300;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('Could not prepare the Accessories Planet logo for the receipt.'));
+          return;
+        }
+        context.drawImage(logo, 420, 320, 420, 300, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      logo.onerror = () => reject(new Error('Could not load the Accessories Planet logo.'));
+      logo.src = '/logo.png';
+    });
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 16;
+    const contentWidth = pageWidth - margin * 2;
+    const colors = {
+      dark: [18, 24, 36] as const,
+      darkest: [7, 9, 15] as const,
+      cyan: [0, 212, 255] as const,
+      light: [248, 249, 250] as const,
+      silver: [160, 170, 184] as const,
+      text: [35, 44, 58] as const,
+      muted: [105, 117, 132] as const,
+      border: [218, 228, 235] as const,
+      cyanTint: [231, 249, 254] as const
+    };
+    const date = new Date(receiptData.date);
+    const total = receiptData.items.reduce((sum, item) => sum + item.quantity * item.soldPrice, 0);
 
-    let y = 46;
-    if (receipt.customerName) {
-      doc.text(`Customer: ${receipt.customerName}`, 14, y);
-      y += 10;
-    }
+    const drawHeader = (continued: boolean) => {
+      doc.setFillColor(...colors.dark);
+      doc.rect(0, 0, pageWidth, 49, 'F');
+      doc.setFillColor(...colors.cyan);
+      doc.rect(0, 47.5, pageWidth, 1.5, 'F');
+      doc.setFillColor(...colors.darkest);
+      doc.roundedRect(margin, 12, 24, 20, 2, 2, 'F');
+      doc.addImage(logoData, 'PNG', margin + 1, 14.15, 22, 15.7);
+      doc.setDrawColor(...colors.cyan);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(margin, 12, 24, 20, 2, 2, 'S');
+      doc.setFontSize(19);
+      doc.setTextColor(...colors.light);
+      doc.text('Accessories Planet', margin + 27, 21);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(...colors.silver);
+      doc.text(continued ? 'CUSTOMER RECEIPT  |  CONTINUED' : 'CUSTOMER RECEIPT', margin + 27, 29);
+      doc.setFontSize(8);
+      doc.text(
+        Number.isNaN(date.getTime()) ? receiptData.date : date.toLocaleString(),
+        margin + 27,
+        37
+      );
+      doc.setFillColor(...colors.cyan);
+      doc.roundedRect(pageWidth - margin - 42, 13, 42, 9, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...colors.darkest);
+      doc.text('PAYMENT RECEIPT', pageWidth - margin - 21, 19, { align: 'center' });
+    };
 
-    let total = 0;
-    receipt.items.forEach((item) => {
-      const amount = item.quantity * item.soldPrice;
-      total += amount;
-      doc.text(`${item.itemName}`, 14, y);
-      doc.text(`Qty: ${item.quantity}  x  PKR ${item.soldPrice.toFixed(2)}  =  PKR ${amount.toFixed(2)}`, 14, y + 7);
-      y += 16;
+    const drawTableHeader = (y: number) => {
+      doc.setFillColor(...colors.dark);
+      doc.roundedRect(margin, y, contentWidth, 10, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...colors.cyan);
+      doc.text('ITEM', margin + 5, y + 6.5);
+      doc.text('QTY', 130, y + 6.5, { align: 'center' });
+      doc.text('UNIT PRICE', 157, y + 6.5, { align: 'right' });
+      doc.text('AMOUNT', pageWidth - margin - 4, y + 6.5, { align: 'right' });
+      return y + 10;
+    };
+
+    const drawFooter = (pageNumber: number, pageCount: number) => {
+      doc.setDrawColor(...colors.border);
+      doc.setLineWidth(0.3);
+      doc.line(margin, pageHeight - 15, pageWidth - margin, pageHeight - 15);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...colors.muted);
+      doc.text('Thank you for shopping with Accessories Planet', margin, pageHeight - 9);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...colors.dark);
+      doc.text(`PAGE ${pageNumber} / ${pageCount}`, pageWidth - margin, pageHeight - 9, { align: 'right' });
+    };
+
+    drawHeader(false);
+    let y = 57;
+    doc.setFillColor(...colors.light);
+    doc.setDrawColor(...colors.border);
+    doc.roundedRect(margin, y, contentWidth, 25, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(...colors.cyan);
+    doc.text('CUSTOMER', margin + 5, y + 7);
+    doc.setFontSize(10);
+    doc.setTextColor(...colors.text);
+    doc.text(doc.splitTextToSize(receiptData.customerName || 'Valued customer', 100)[0], margin + 5, y + 15);
+    doc.setFontSize(7);
+    doc.setTextColor(...colors.muted);
+    doc.text('RECEIPT REFERENCE', pageWidth - margin - 5, y + 7, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...colors.text);
+    doc.text(doc.splitTextToSize(receiptData.transactionId, 68)[0], pageWidth - margin - 5, y + 15, { align: 'right' });
+    y = drawTableHeader(y + 32);
+
+    receiptData.items.forEach((item, index) => {
+      const itemLines = doc.splitTextToSize(item.itemName, 91);
+      const rowHeight = Math.max(12, itemLines.length * 4.5 + 6);
+      if (y + rowHeight > pageHeight - 35) {
+        doc.addPage();
+        drawHeader(true);
+        y = drawTableHeader(58);
+      }
+
+      if (index % 2 === 0) {
+        doc.setFillColor(...colors.cyanTint);
+        doc.roundedRect(margin, y, contentWidth, rowHeight, 1.5, 1.5, 'F');
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(...colors.text);
+      doc.text(itemLines, margin + 5, y + 5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...colors.muted);
+      doc.text(String(item.quantity), 130, y + 6, { align: 'center' });
+      doc.text(`PKR ${item.soldPrice.toFixed(2)}`, 157, y + 6, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...colors.dark);
+      doc.text(`PKR ${(item.quantity * item.soldPrice).toFixed(2)}`, pageWidth - margin - 4, y + 6, { align: 'right' });
+      y += rowHeight + 1;
     });
 
-    doc.setFontSize(13);
-    doc.text(`Grand Total: PKR ${total.toFixed(2)}`, 14, y + 8);
-    doc.setFontSize(10);
-    doc.text('Thank you for your purchase!', 14, y + 18);
+    if (y + 27 > pageHeight - 24) {
+      doc.addPage();
+      drawHeader(true);
+      y = 58;
+    }
+    doc.setFillColor(...colors.dark);
+    doc.roundedRect(margin, y + 4, contentWidth, 22, 2, 2, 'F');
+    doc.setFillColor(...colors.cyan);
+    doc.roundedRect(margin, y + 4, 2, 22, 1, 1, 'F');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(...colors.silver);
+    doc.text('GRAND TOTAL', margin + 7, y + 13);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(...colors.light);
+    doc.text(`PKR ${total.toFixed(2)}`, pageWidth - margin - 6, y + 19, { align: 'right' });
+
+    const pageCount = doc.getNumberOfPages();
+    for (let page = 1; page <= pageCount; page += 1) {
+      doc.setPage(page);
+      drawFooter(page, pageCount);
+    }
     return doc;
   };
 
   const downloadReceiptPdf = async () => {
     if (!receipt) return;
-    (await createReceiptPdf()).save(`Accessories-Planet-Receipt-${receipt.transactionId}.pdf`);
+    (await createReceiptPdf(receipt)).save(`Accessories-Planet-Receipt-${receipt.transactionId}.pdf`);
   };
 
-  const shareReceiptPdf = async () => {
-    if (!receipt) return;
-    const doc = await createReceiptPdf();
+  const shareReceiptPdf = async (receiptData: ReceiptData) => {
+    const doc = await createReceiptPdf(receiptData);
     const pdfBlob = doc.output('blob');
-    const file = new File([pdfBlob], `Accessories-Planet-Receipt-${receipt.transactionId}.pdf`, { type: 'application/pdf' });
+    const file = new File([pdfBlob], `Accessories-Planet-Receipt-${receiptData.transactionId}.pdf`, { type: 'application/pdf' });
 
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({
         title: 'Accessories Planet Receipt',
-        text: `Receipt for ${receipt.customerName || 'customer'} - PKR ${receipt.items.reduce((sum, item) => sum + item.quantity * item.soldPrice, 0).toFixed(2)}`,
         files: [file]
       });
     } else {
-      downloadReceiptPdf();
+      doc.save(`Accessories-Planet-Receipt-${receiptData.transactionId}.pdf`);
       window.open('https://wa.me/', '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleShareSaleReceipt = async (transaction: Transaction, itemName: string) => {
+    try {
+      await shareReceiptPdf({
+        transactionId: transaction.id,
+        customerName: transaction.customerName || null,
+        date: transaction.date,
+        items: [{
+          itemName,
+          quantity: transaction.quantity,
+          soldPrice: transaction.price || 0
+        }]
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      window.alert(error instanceof Error ? error.message : 'Failed to share receipt PDF.');
     }
   };
 
@@ -349,6 +506,7 @@ function App() {
             categories={categories}
             transactions={transactions}
             onEditTransaction={handleEditTransaction}
+            onShareReceipt={handleShareSaleReceipt}
             privacyMode={privacyMode}
           />
         )}
@@ -414,7 +572,7 @@ function App() {
               </button>
               <button
                 type="button"
-                onClick={() => void shareReceiptPdf()}
+                onClick={() => void (receipt && shareReceiptPdf(receipt))}
                 className="flex-1 rounded-lg bg-green-600 px-4 py-2 font-medium text-white"
               >
                 Share PDF

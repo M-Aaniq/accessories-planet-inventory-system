@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import type { Accessory, Category, Transaction } from '../types';
-import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle } from 'lucide-react';
+import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle, Share2 } from 'lucide-react';
 
 interface SoldHistoryProps {
   accessories: Accessory[];
   categories: Category[];
   transactions: Transaction[];
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
+  onShareReceipt?: (transaction: Transaction, itemName: string) => void | Promise<void>;
   privacyMode?: boolean;
 }
 
@@ -22,6 +23,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
   categories,
   transactions,
   onEditTransaction,
+  onShareReceipt,
   privacyMode = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -260,8 +262,8 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Rate</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Total Sale</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Profit</th>
-                  {onEditTransaction && (
-                    <th className="p-4 text-brand-silver font-medium text-sm text-center">Edit</th>
+                  {!privacyMode && (onEditTransaction || onShareReceipt) && (
+                    <th className="p-4 text-brand-silver font-medium text-sm text-center">Actions</th>
                   )}
                 </tr>
               </thead>
@@ -342,20 +344,34 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                           {privacyMode ? '***' : `${profit >= 0 ? '+' : ''}PKR ${profit.toFixed(2)}`}
                         </span>
                       </td>
-                      {!privacyMode && onEditTransaction && (
+                      {!privacyMode && (onEditTransaction || onShareReceipt) && (
                         <td className="p-4 text-center">
-                          <button
-                            onClick={() => openEdit(tx)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                              isBeingEdited
-                                ? 'bg-brand-cyan/30 text-brand-cyan border border-brand-cyan/50 shadow-[0_0_8px_rgba(0,212,255,0.3)]'
-                                : 'bg-brand-dark/60 border border-brand-cyan/20 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/50'
-                            }`}
-                            title="Edit this sale record"
-                          >
-                            <Edit2 size={12} />
-                            {isBeingEdited ? 'Editing…' : 'Edit'}
-                          </button>
+                          <div className="flex items-center justify-center gap-2">
+                            {onEditTransaction && (
+                              <button
+                                onClick={() => openEdit(tx)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                                  isBeingEdited
+                                    ? 'bg-brand-cyan/30 text-brand-cyan border border-brand-cyan/50 shadow-[0_0_8px_rgba(0,212,255,0.3)]'
+                                    : 'bg-brand-dark/60 border border-brand-cyan/20 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/50'
+                                }`}
+                                title="Edit this sale record"
+                              >
+                                <Edit2 size={12} />
+                                {isBeingEdited ? 'Editing…' : 'Edit'}
+                              </button>
+                            )}
+                            {onShareReceipt && (
+                              <button
+                                onClick={() => void onShareReceipt(tx, item?.name || 'Deleted Item')}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-cyan/10 border border-brand-cyan/30 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/60 transition-all"
+                                title="Share receipt PDF for this sale"
+                              >
+                                <Share2 size={12} />
+                                Share PDF
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -375,7 +391,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                   <td className={`p-4 text-right font-bold text-sm ${privacyMode ? 'text-brand-silver' : totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                     {privacyMode ? '***' : `${totalProfit >= 0 ? '+' : ''}PKR ${totalProfit.toFixed(2)}`}
                   </td>
-                  {!privacyMode && onEditTransaction && <td className="p-4" />}
+                  {!privacyMode && (onEditTransaction || onShareReceipt) && <td className="p-4" />}
                 </tr>
               </tfoot>
             </table>
