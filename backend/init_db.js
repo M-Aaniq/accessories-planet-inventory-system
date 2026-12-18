@@ -35,10 +35,17 @@ async function initializeDatabase() {
         name VARCHAR(255) NOT NULL,
         stock INT DEFAULT 0,
         purchasePrice DECIMAL(10,2) DEFAULT 0.00,
+        imagePath VARCHAR(255) DEFAULT NULL,
         FOREIGN KEY (categoryId) REFERENCES categories(id) ON DELETE RESTRICT
       )
     `);
     console.log('accessories table created or exists.');
+
+    try {
+      await connection.query("ALTER TABLE accessories ADD COLUMN imagePath VARCHAR(255) DEFAULT NULL;");
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
 
     await connection.query(`
       CREATE TABLE IF NOT EXISTS transactions (

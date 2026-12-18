@@ -43,14 +43,17 @@ Designed for mobile phone accessory store owners, cashiers, and retail inventory
    - **Cost of Goods Sold (COGS):** Total purchase value of items that have been sold.
    - **Inventory Asset Value:** Wholesale monetary valuation of items currently sitting in stock.
    - **Total Revenue (Income):** Gross income generated from all sales transactions.
+   - Pending payment count and recent sales without an entered sold rate.
 
 2. **📦 Automated Inventory & Stock Control**
    - Product categorizations with quick filtering.
+   - Optional per-item JPG, PNG, or WebP photos (up to 5 MB), resized and optimized in the browser, with owner controls to add, replace, or remove images later. Photos are stored locally in `backend/uploads/`, loaded on demand, and cached by the browser.
    - Automated visual low-stock alerts highlighted when stock drops below 2 units.
    - Dynamic inventory stock additions on restock and decrements on customer sales.
 
 3. **🧾 POS Transaction & Customer Management**
    - Modal-driven transaction entry supporting custom item selling rates and optional customer name tagging.
+   - Leave a sale rate blank to record the sale as pending; enter the rate later from Pending Payments.
    - Validation controls preventing sales when current stock is insufficient.
 
 4. **🔄 Transaction Editing & Reconciliation**
@@ -58,7 +61,7 @@ Designed for mobile phone accessory store owners, cashiers, and retail inventory
    - Automated backend stock recalculation (`diffQuantity = newQty - oldQty`) with safety checks ensuring stock level cannot drop below zero.
 
 5. **🔎 Sold History & Filtering Analytics**
-   - Comprehensive audit trail of all historical sales.
+   - Sold History contains sales with an entered rate; sales without a rate remain in Pending Payments until updated.
    - Multi-criteria filtering by item/customer search query, product category, customer dropdown, and date range (`From` / `To`).
    - Summary statistics row updating dynamically based on active filter criteria.
    - Dynamic HTML5 `<datalist>` auto-suggestions generated from past customer names.

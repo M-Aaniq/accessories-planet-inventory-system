@@ -5,6 +5,9 @@ import { Dashboard } from './components/Dashboard';
 import { InventoryManager } from './components/InventoryManager';
 import { CategoryManager } from './components/CategoryManager';
 import { SoldHistory } from './components/SoldHistory';
+import { PendingPayments } from './components/PendingPayments';
+import { AccessoryThumbnail } from './components/AccessoryThumbnail';
+import { getAccessoryImageUrl } from './utils/images';
 import type { Accessory, Category, Transaction } from './types';
 
 const API_BASE = `http://${window.location.hostname}:5000/api`;
@@ -14,15 +17,17 @@ interface DashboardData {
     totalTransactions: number;
     totalRevenue: number;
     costOfGoodsSold: number;
+    pendingPaymentCount: number;
   };
   recentTransactions: Transaction[];
+  pendingTransactions: Transaction[];
 }
 
 interface ReceiptData {
   transactionId: string;
   customerName: string | null;
   date: string;
-  items: Array<{ itemName: string; quantity: number; soldPrice: number }>;
+  items: Array<{ itemName: string; quantity: number; soldPrice: number; imagePath?: string | null }>;
 }
 
 function App() {
@@ -30,9 +35,11 @@ function App() {
   const [accessories, setAccessories] = useState<Accessory[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [pendingTransactions, setPendingTransactions] = useState<Transaction[]>([]);
   const [dashboardData, setDashboardData] = useState<DashboardData>({
-    summary: { totalTransactions: 0, totalRevenue: 0, costOfGoodsSold: 0 },
-    recentTransactions: []
+    summary: { totalTransactions: 0, totalRevenue: 0, costOfGoodsSold: 0, pendingPaymentCount: 0 },
+    recentTransactions: [],
+    pendingTransactions: []
   });
   const [privacyMode, setPrivacyMode] = useState(true);
   const [showPrivacyPrompt, setShowPrivacyPrompt] = useState(false);
@@ -81,10 +88,23 @@ function App() {
     }
   };
 
+  const fetchPendingTransactions = async () => {
+    try {
+      const txRes = await apiRequest('/transactions?status=pending');
+      setPendingTransactions(txRes);
+    } catch (error) {
+      console.error('Failed to fetch pending payments:', error);
+      window.alert(error instanceof Error ? error.message : 'Failed to load pending payments.');
+    }
+  };
+
   const handleTabChange = (tab: string) => {
     setActiveTab(tab);
     if (tab === 'soldHistory') {
       void fetchTransactions();
+    }
+    if (tab === 'pendingPayments') {
+      void fetchPendingTransactions();
     }
   };
 
@@ -131,6 +151,7 @@ function App() {
       });
       await fetchData();
       if (activeTab === 'soldHistory') await fetchTransactions();
+      if (activeTab === 'pendingPayments') await fetchPendingTransactions();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Failed to edit transaction.');
     }
@@ -181,16 +202,24 @@ function App() {
     }
   };
 
-  const handleAddNewItem = async (name: string, categoryId: string, initialStock: number, purchasePrice: number) => {
+  const handleAddNewItem = async (
+    name: string,
+    categoryId: string,
+    initialStock: number,
+    purchasePrice: number,
+    imageData?: string
+  ): Promise<boolean> => {
     try {
       await apiRequest('/accessories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, categoryId, stock: initialStock, purchasePrice })
+        body: JSON.stringify({ name, categoryId, stock: initialStock, purchasePrice, imageData })
       });
       await fetchData();
+      return true;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Failed to add accessory.');
+      return false;
     }
   };
 
@@ -203,16 +232,23 @@ function App() {
     }
   };
 
-  const handleEditItem = async (id: string, name: string, categoryId: string) => {
+  const handleEditItem = async (
+    id: string,
+    name: string,
+    categoryId: string,
+    imageData?: string | null
+  ): Promise<boolean> => {
     try {
       await apiRequest(`/accessories/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, categoryId })
+        body: JSON.stringify({ name, categoryId, imageData })
       });
       await fetchData();
+      return true;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Failed to edit accessory.');
+      return false;
     }
   };
 
@@ -296,6 +332,43 @@ function App() {
     };
     const date = new Date(receiptData.date);
     const total = receiptData.items.reduce((sum, item) => sum + item.quantity * item.soldPrice, 0);
+    const receiptImageCache = new Map<string, Promise<string>>();
+    const loadReceiptImage = (imagePath: string) => {
+      let imagePromise = receiptImageCache.get(imagePath);
+      if (!imagePromise) {
+        imagePromise = (async () => {
+          const imageUrl = getAccessoryImageUrl(imagePath);
+          if (!imageUrl) throw new Error('Could not locate an item image for the receipt.');
+          const response = await fetch(imageUrl);
+          if (!response.ok) throw new Error(`Could not load an item image for the receipt (${response.status}).`);
+
+          const objectUrl = URL.createObjectURL(await response.blob());
+          try {
+            const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+              const loadedImage = new Image();
+              loadedImage.onload = () => resolve(loadedImage);
+              loadedImage.onerror = () => reject(new Error('Could not decode an item image for the receipt.'));
+              loadedImage.src = objectUrl;
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = 160;
+            canvas.height = 160;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Could not prepare an item image for the receipt.');
+
+            const scale = Math.max(160 / image.naturalWidth, 160 / image.naturalHeight);
+            const width = image.naturalWidth * scale;
+            const height = image.naturalHeight * scale;
+            context.drawImage(image, (160 - width) / 2, (160 - height) / 2, width, height);
+            return canvas.toDataURL('image/png');
+          } finally {
+            URL.revokeObjectURL(objectUrl);
+          }
+        })();
+        receiptImageCache.set(imagePath, imagePromise);
+      }
+      return imagePromise;
+    };
 
     const drawHeader = (continued: boolean) => {
       doc.setFillColor(...colors.dark);
@@ -376,9 +449,9 @@ function App() {
     doc.text(doc.splitTextToSize(receiptData.transactionId, 68)[0], pageWidth - margin - 5, y + 15, { align: 'right' });
     y = drawTableHeader(y + 32);
 
-    receiptData.items.forEach((item, index) => {
-      const itemLines = doc.splitTextToSize(item.itemName, 91);
-      const rowHeight = Math.max(12, itemLines.length * 4.5 + 6);
+    for (const [index, item] of receiptData.items.entries()) {
+      const itemLines = doc.splitTextToSize(item.itemName, 78);
+      const rowHeight = Math.max(20, itemLines.length * 4.5 + 6);
       if (y + rowHeight > pageHeight - 35) {
         doc.addPage();
         drawHeader(true);
@@ -389,20 +462,29 @@ function App() {
         doc.setFillColor(...colors.cyanTint);
         doc.roundedRect(margin, y, contentWidth, rowHeight, 1.5, 1.5, 'F');
       }
+      if (item.imagePath) {
+        doc.addImage(await loadReceiptImage(item.imagePath), 'PNG', margin + 2, y + 2, 16, 16);
+      } else {
+        doc.setFillColor(...colors.cyanTint);
+        doc.roundedRect(margin + 2, y + 2, 16, 16, 1, 1, 'F');
+        doc.setFontSize(7);
+        doc.setTextColor(...colors.muted);
+        doc.text('NO IMAGE', margin + 10, y + 11, { align: 'center' });
+      }
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(...colors.text);
-      doc.text(itemLines, margin + 5, y + 5);
+      doc.text(itemLines, margin + 21, y + 5);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.setTextColor(...colors.muted);
       doc.text(String(item.quantity), 130, y + 6, { align: 'center' });
-      doc.text(`PKR ${item.soldPrice.toFixed(2)}`, 157, y + 6, { align: 'right' });
+      doc.text(item.soldPrice > 0 ? `PKR ${item.soldPrice.toFixed(2)}` : 'PENDING', 157, y + 6, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(...colors.dark);
-      doc.text(`PKR ${(item.quantity * item.soldPrice).toFixed(2)}`, pageWidth - margin - 4, y + 6, { align: 'right' });
+      doc.text(item.soldPrice > 0 ? `PKR ${(item.quantity * item.soldPrice).toFixed(2)}` : 'PENDING', pageWidth - margin - 4, y + 6, { align: 'right' });
       y += rowHeight + 1;
-    });
+    }
 
     if (y + 27 > pageHeight - 24) {
       doc.addPage();
@@ -416,7 +498,7 @@ function App() {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(...colors.silver);
-    doc.text('GRAND TOTAL', margin + 7, y + 13);
+    doc.text('TOTAL OF ENTERED AMOUNTS', margin + 7, y + 13);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
     doc.setTextColor(...colors.light);
@@ -432,7 +514,11 @@ function App() {
 
   const downloadReceiptPdf = async () => {
     if (!receipt) return;
-    (await createReceiptPdf(receipt)).save(`Accessories-Planet-Receipt-${receipt.transactionId}.pdf`);
+    try {
+      (await createReceiptPdf(receipt)).save(`Accessories-Planet-Receipt-${receipt.transactionId}.pdf`);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Failed to create receipt PDF.');
+    }
   };
 
   const shareReceiptPdf = async (receiptData: ReceiptData) => {
@@ -460,9 +546,20 @@ function App() {
         items: [{
           itemName,
           quantity: transaction.quantity,
-          soldPrice: transaction.price || 0
+          soldPrice: transaction.price || 0,
+          imagePath: accessories.find(item => item.id === transaction.accessoryId)?.imagePath
         }]
       });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      window.alert(error instanceof Error ? error.message : 'Failed to share receipt PDF.');
+    }
+  };
+
+  const shareCurrentReceipt = async () => {
+    if (!receipt) return;
+    try {
+      await shareReceiptPdf(receipt);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       window.alert(error instanceof Error ? error.message : 'Failed to share receipt PDF.');
@@ -481,8 +578,10 @@ function App() {
             accessories={accessories}
             categories={categories}
             transactions={dashboardData.recentTransactions}
+            pendingTransactions={dashboardData.pendingTransactions}
             summary={dashboardData.summary}
             onGoToInventory={() => handleTabChange('inventory')}
+            onGoToPendingPayments={() => handleTabChange('pendingPayments')}
             onEditTransaction={handleEditTransaction}
             privacyMode={privacyMode}
           />
@@ -518,6 +617,15 @@ function App() {
             onEditTransaction={handleEditTransaction}
             onShareReceipt={handleShareSaleReceipt}
             onUndoSale={handleUndoSale}
+            privacyMode={privacyMode}
+          />
+        )}
+        {activeTab === 'pendingPayments' && (
+          <PendingPayments
+            accessories={accessories}
+            categories={categories}
+            transactions={pendingTransactions}
+            onEditTransaction={handleEditTransaction}
             privacyMode={privacyMode}
           />
         )}
@@ -561,16 +669,19 @@ function App() {
               <div className="mt-4 flex flex-col gap-2">
                 {receipt.items.map((item, index) => (
                   <div key={index} className="flex justify-between border-b border-slate-200 pb-3">
-                    <div>
+                    <div className="flex items-center gap-3">
+                      <AccessoryThumbnail name={item.itemName} imagePath={item.imagePath} className="h-16 w-16" />
+                      <div>
                       <p className="font-semibold">{item.itemName}</p>
                       <p className="text-sm text-slate-500">Quantity: {item.quantity}</p>
+                      </div>
                     </div>
-                    <p className="font-bold">PKR {(item.quantity * item.soldPrice).toFixed(2)}</p>
+                    <p className="font-bold">{item.soldPrice > 0 ? `PKR ${(item.quantity * item.soldPrice).toFixed(2)}` : 'Payment pending'}</p>
                   </div>
                 ))}
               </div>
               <div className="mt-3 flex justify-between text-lg font-bold">
-                <span>Grand Total</span>
+                <span>Total of entered amounts</span>
                 <span>PKR {receipt.items.reduce((sum, item) => sum + item.quantity * item.soldPrice, 0).toFixed(2)}</span>
               </div>
             </div>
@@ -583,7 +694,7 @@ function App() {
               </button>
               <button
                 type="button"
-                onClick={() => void (receipt && shareReceiptPdf(receipt))}
+                onClick={() => void shareCurrentReceipt()}
                 className="flex-1 rounded-lg bg-green-600 px-4 py-2 font-medium text-white"
               >
                 Share PDF

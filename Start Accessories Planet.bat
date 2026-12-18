@@ -94,6 +94,13 @@ if errorlevel 1 (
   exit /b 1
 )
 
+powershell.exe -NoProfile -Command "$listeners = Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue; foreach ($listenerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) { $process = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $listenerPid }; if ($process.Name -ne 'node.exe' -or $process.CommandLine -notmatch '(?i)(^|\s)server\.js(\s|$)') { Write-Error 'Port 5000 is occupied by a process that is not the Accessories Planet backend.'; exit 1 }; Stop-Process -Id $listenerPid -Force }"
+if errorlevel 1 (
+  echo Port 5000 is being used by another application. Close that application and try again.
+  pause
+  exit /b 1
+)
+
 start "Accessories Planet Backend" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '%~dp0backend'; & 'node.exe' server.js"
 start "Accessories Planet Frontend" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Location -LiteralPath '%~dp0frontend'; & 'npm.cmd' run dev"
 

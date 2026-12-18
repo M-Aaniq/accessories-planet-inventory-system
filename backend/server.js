@@ -2,13 +2,26 @@ const express = require('express');
 const cors = require('cors');
 const mysql = require('mysql2/promise');
 const { execFileSync } = require('child_process');
+const fs = require('fs');
+const fsPromises = require('fs/promises');
+const path = require('path');
+const { randomUUID } = require('crypto');
 
 const app = express();
 const PORT = 5000;
+const IMAGE_DIRECTORY = path.join(__dirname, 'uploads');
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+fs.mkdirSync(IMAGE_DIRECTORY, { recursive: true });
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
+app.use('/uploads', express.static(IMAGE_DIRECTORY, {
+  dotfiles: 'deny',
+  index: false,
+  maxAge: '1y',
+  immutable: true
+}));
 
 // Database Pool
 const pool = mysql.createPool({
@@ -27,7 +40,8 @@ const formatAccessory = (row) => ({
   categoryId: row.categoryId,
   name: row.name,
   stock: row.stock,
-  purchasePrice: parseFloat(row.purchasePrice) || 0
+  purchasePrice: parseFloat(row.purchasePrice) || 0,
+  imagePath: row.imagePath || null
 });
 
 const formatTransaction = (row) => ({
@@ -42,6 +56,62 @@ const formatTransaction = (row) => ({
 
 const isPositiveInteger = (value) => Number.isInteger(Number(value)) && Number(value) > 0;
 const isNonNegativeNumber = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
+
+const createValidationError = (message) => Object.assign(new Error(message), { status: 400 });
+
+const decodeAccessoryImage = (imageData) => {
+  if (typeof imageData !== 'string') {
+    throw createValidationError('Image data must be a JPG, PNG, or WebP image.');
+  }
+
+  const match = imageData.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) {
+    throw createValidationError('Image must be a JPG, PNG, or WebP file.');
+  }
+
+  const [, mimeType, encodedImage] = match;
+  const buffer = Buffer.from(encodedImage, 'base64');
+  if (
+    buffer.length === 0 ||
+    buffer.length > MAX_IMAGE_SIZE ||
+    buffer.toString('base64') !== encodedImage
+  ) {
+    throw createValidationError('Image must be non-empty and no larger than 5 MB.');
+  }
+
+  const hasValidSignature = mimeType === 'png'
+    ? buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : mimeType === 'jpeg'
+      ? buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255
+      : buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+
+  if (!hasValidSignature) {
+    throw createValidationError('The selected file is not a valid image of the specified type.');
+  }
+
+  return {
+    buffer,
+    extension: mimeType === 'jpeg' ? 'jpg' : mimeType
+  };
+};
+
+const saveAccessoryImage = async ({ buffer, extension }) => {
+  const fileName = `${randomUUID()}.${extension}`;
+  await fsPromises.writeFile(path.join(IMAGE_DIRECTORY, fileName), buffer, { flag: 'wx' });
+  return `/uploads/${fileName}`;
+};
+
+const removeAccessoryImage = async (imagePath) => {
+  if (typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) return;
+  const fileName = imagePath.slice('/uploads/'.length);
+  if (path.basename(fileName) !== fileName || !/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(fileName)) return;
+
+  try {
+    await fsPromises.unlink(path.join(IMAGE_DIRECTORY, fileName));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+};
 
 const getPrivacyPassword = () => {
   if (process.env.ACCESSORIES_PRIVACY_PASSWORD) {
@@ -81,12 +151,13 @@ app.post('/api/privacy/verify', (req, res) => {
 // Get dashboard aggregates and recent activity without loading the full history
 app.get('/api/dashboard', async (req, res) => {
   try {
-    const [[summaryRows], [recentRows]] = await Promise.all([
+    const [[summaryRows], [recentRows], [pendingRows]] = await Promise.all([
       pool.query(`
         SELECT
           COUNT(*) AS totalTransactions,
           COALESCE(SUM(CASE WHEN transactions.type = 'sale' THEN transactions.quantity * transactions.price ELSE 0 END), 0) AS totalRevenue,
-          COALESCE(SUM(CASE WHEN transactions.type = 'sale' THEN transactions.quantity * accessories.purchasePrice ELSE 0 END), 0) AS costOfGoodsSold
+          COALESCE(SUM(CASE WHEN transactions.type = 'sale' THEN transactions.quantity * accessories.purchasePrice ELSE 0 END), 0) AS costOfGoodsSold,
+          COALESCE(SUM(CASE WHEN transactions.type = 'sale' AND transactions.price = 0 THEN 1 ELSE 0 END), 0) AS pendingPaymentCount
         FROM transactions
         LEFT JOIN accessories ON accessories.id = transactions.accessoryId
       `),
@@ -95,6 +166,13 @@ app.get('/api/dashboard', async (req, res) => {
         FROM transactions
         ORDER BY date DESC, id DESC
         LIMIT 50
+      `),
+      pool.query(`
+        SELECT *
+        FROM transactions
+        WHERE type = 'sale' AND price = 0
+        ORDER BY date DESC, id DESC
+        LIMIT 5
       `)
     ]);
 
@@ -102,9 +180,11 @@ app.get('/api/dashboard', async (req, res) => {
       summary: {
         totalTransactions: Number(summaryRows[0].totalTransactions),
         totalRevenue: Number(summaryRows[0].totalRevenue),
-        costOfGoodsSold: Number(summaryRows[0].costOfGoodsSold)
+        costOfGoodsSold: Number(summaryRows[0].costOfGoodsSold),
+        pendingPaymentCount: Number(summaryRows[0].pendingPaymentCount)
       },
-      recentTransactions: recentRows.map(formatTransaction)
+      recentTransactions: recentRows.map(formatTransaction),
+      pendingTransactions: pendingRows.map(formatTransaction)
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -173,8 +253,9 @@ app.get('/api/accessories', async (req, res) => {
 
 // Add new accessory
 app.post('/api/accessories', async (req, res) => {
+  let imagePath = null;
   try {
-    const { categoryId, name, stock, purchasePrice } = req.body;
+    const { categoryId, name, stock, purchasePrice, imageData } = req.body;
 
     if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ error: 'Accessory name is required.' });
@@ -197,23 +278,50 @@ app.post('/api/accessories', async (req, res) => {
     const id = 'acc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
     const initialStock = Number(stock);
     const initialPrice = Number(purchasePrice);
+    const imagePayload = imageData == null ? null : decodeAccessoryImage(imageData);
+    if (imagePayload) imagePath = await saveAccessoryImage(imagePayload);
 
-    await pool.query(
-      'INSERT INTO accessories (id, categoryId, name, stock, purchasePrice) VALUES (?, ?, ?, ?, ?)',
-      [id, categoryId, name.trim().slice(0, 255), initialStock, initialPrice]
-    );
-
-    if (initialStock > 0) {
-      const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-      await pool.query(
-        'INSERT INTO transactions (id, accessoryId, type, quantity, price, date) VALUES (?, ?, ?, ?, ?, ?)',
-        [txId, id, 'purchase', initialStock, initialPrice, new Date()]
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query(
+        'INSERT INTO accessories (id, categoryId, name, stock, purchasePrice, imagePath) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, categoryId, name.trim().slice(0, 255), initialStock, initialPrice, imagePath]
       );
+
+      if (initialStock > 0) {
+        const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        await connection.query(
+          'INSERT INTO transactions (id, accessoryId, type, quantity, price, date) VALUES (?, ?, ?, ?, ?, ?)',
+          [txId, id, 'purchase', initialStock, initialPrice, new Date()]
+        );
+      }
+
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
 
-    res.status(201).json({ id, categoryId, name: name.trim().slice(0, 255), stock: initialStock, purchasePrice: initialPrice });
+    res.status(201).json({
+      id,
+      categoryId,
+      name: name.trim().slice(0, 255),
+      stock: initialStock,
+      purchasePrice: initialPrice,
+      imagePath
+    });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    if (imagePath) {
+      try {
+        await removeAccessoryImage(imagePath);
+      } catch (cleanupError) {
+        console.error('Failed to remove accessory image after create failure:', cleanupError);
+      }
+    }
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
@@ -221,7 +329,9 @@ app.post('/api/accessories', async (req, res) => {
 app.delete('/api/accessories/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const [accessoryRows] = await pool.query('SELECT imagePath FROM accessories WHERE id = ?', [id]);
     await pool.query('DELETE FROM accessories WHERE id = ?', [id]);
+    await removeAccessoryImage(accessoryRows[0]?.imagePath);
     res.json({ message: 'Accessory deleted successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -230,9 +340,11 @@ app.delete('/api/accessories/:id', async (req, res) => {
 
 // Edit accessory details (name, category, purchase price, stock correction)
 app.put('/api/accessories/:id', async (req, res) => {
+  let newImagePath = null;
+  let updateSucceeded = false;
   try {
     const { id } = req.params;
-    const { name, categoryId, purchasePrice, stock } = req.body;
+    const { name, categoryId, purchasePrice, stock, imageData } = req.body;
 
     if (name !== undefined && (typeof name !== 'string' || !name.trim())) {
       return res.status(400).json({ error: 'Accessory name is required.' });
@@ -248,6 +360,19 @@ app.put('/api/accessories/:id', async (req, res) => {
       return res.status(400).json({ error: 'Stock must be a whole number zero or greater.' });
     }
 
+    const imageChanged = imageData !== undefined;
+    let oldImagePath = null;
+    if (imageChanged) {
+      const [accessoryRows] = await pool.query('SELECT imagePath FROM accessories WHERE id = ?', [id]);
+      if (accessoryRows.length === 0) {
+        return res.status(404).json({ error: 'Accessory not found.' });
+      }
+      oldImagePath = accessoryRows[0].imagePath;
+    }
+    if (imageChanged && imageData !== null) {
+      newImagePath = await saveAccessoryImage(decodeAccessoryImage(imageData));
+    }
+
     const fields = [];
     const values = [];
 
@@ -255,15 +380,29 @@ app.put('/api/accessories/:id', async (req, res) => {
     if (categoryId !== undefined) { fields.push('categoryId = ?'); values.push(categoryId); }
     if (purchasePrice !== undefined) { fields.push('purchasePrice = ?'); values.push(Number(purchasePrice)); }
     if (stock !== undefined) { fields.push('stock = ?'); values.push(Number(stock)); }
+    if (imageChanged) { fields.push('imagePath = ?'); values.push(newImagePath); }
 
     if (fields.length === 0) return res.status(400).json({ error: 'Nothing to update' });
 
     values.push(id);
     const [result] = await pool.query(`UPDATE accessories SET ${fields.join(', ')} WHERE id = ?`, values);
-    if (result.affectedRows === 0) return res.status(404).json({ error: 'Accessory not found' });
+    if (result.affectedRows === 0) {
+      throw Object.assign(new Error('Accessory not found'), { status: 404 });
+    }
+    updateSucceeded = true;
+    if (imageChanged && oldImagePath && oldImagePath !== newImagePath) {
+      await removeAccessoryImage(oldImagePath);
+    }
     res.json({ message: 'Accessory updated successfully' });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    if (newImagePath && !updateSucceeded) {
+      try {
+        await removeAccessoryImage(newImagePath);
+      } catch (cleanupError) {
+        console.error('Failed to remove accessory image after update failure:', cleanupError);
+      }
+    }
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
@@ -358,12 +497,13 @@ app.post('/api/accessories/:id/sale', async (req, res) => {
 
       await connection.commit();
 
-      const [itemRows] = await pool.query('SELECT name FROM accessories WHERE id = ?', [id]);
+      const [itemRows] = await pool.query('SELECT name, imagePath FROM accessories WHERE id = ?', [id]);
       res.json({
         message: 'Stock sold successfully',
         receipt: {
           transactionId: txId,
           itemName: itemRows[0]?.name || 'Accessory',
+          imagePath: itemRows[0]?.imagePath || null,
           quantity: normalizedQuantity,
           soldPrice: normalizedPrice,
           customerName: finalCustomerName,
@@ -384,7 +524,14 @@ app.post('/api/accessories/:id/sale', async (req, res) => {
 // Get transactions
 app.get('/api/transactions', async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM transactions ORDER BY date DESC');
+    const [rows] = req.query.status === 'pending'
+      ? await pool.query(`
+        SELECT *
+        FROM transactions
+        WHERE type = 'sale' AND price = 0
+        ORDER BY date DESC, id DESC
+      `)
+      : await pool.query('SELECT * FROM transactions ORDER BY date DESC');
     res.json(rows.map(formatTransaction));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -555,7 +702,7 @@ app.post('/api/sales', async (req, res) => {
 
       for (const item of normalizedItems) {
         const [rows] = await connection.query(
-          'SELECT id, name, stock FROM accessories WHERE id = ? FOR UPDATE',
+          'SELECT id, name, stock, imagePath FROM accessories WHERE id = ? FOR UPDATE',
           [item.accessoryId]
         );
         if (rows.length === 0) {
@@ -581,6 +728,7 @@ app.post('/api/sales', async (req, res) => {
         transactionIds.push(txId);
         receiptItems.push({
           itemName: rows[0].name,
+          imagePath: rows[0].imagePath || null,
           quantity: item.quantity,
           soldPrice: item.soldPrice
         });

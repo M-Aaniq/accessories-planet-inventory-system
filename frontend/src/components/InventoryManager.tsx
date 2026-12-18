@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Accessory, Category } from '../types';
 import { Plus, Minus, Search, Trash2, Edit3 } from 'lucide-react';
 import { matchesSearchTerms } from '../utils/search';
+import { getAccessoryImageUrl, readAccessoryImage } from '../utils/images';
+import { AccessoryThumbnail } from './AccessoryThumbnail';
 
 interface InventoryManagerProps {
   accessories: Accessory[];
@@ -9,11 +12,26 @@ interface InventoryManagerProps {
   onAddStock: (accessoryId: string, quantity: number, purchasePrice?: number) => void;
   onSellStock: (accessoryId: string, quantity: number, soldPrice: number, customerName?: string) => void;
   onSellCart: (items: Array<{ accessoryId: string; quantity: number; soldPrice: number }>, customerName?: string) => void;
-  onAddNewItem: (name: string, categoryId: string, initialStock: number, purchasePrice: number) => void;
+  onAddNewItem: (name: string, categoryId: string, initialStock: number, purchasePrice: number, imageData?: string) => Promise<boolean>;
   onDeleteItem: (id: string) => void;
-  onEditItem?: (id: string, name: string, categoryId: string) => void;
+  onEditItem?: (id: string, name: string, categoryId: string, imageData?: string | null) => Promise<boolean>;
   privacyMode?: boolean;
 }
+
+const handleImageFileSelection = async (
+  event: React.ChangeEvent<HTMLInputElement>,
+  onImageSelected: (imageData: string) => void
+) => {
+  const file = event.currentTarget.files?.[0];
+  event.currentTarget.value = '';
+  if (!file) return;
+
+  try {
+    onImageSelected(await readAccessoryImage(file));
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : 'Failed to read the selected image.');
+  }
+};
 
 export const InventoryManager: React.FC<InventoryManagerProps> = ({ 
   accessories, 
@@ -34,11 +52,12 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const [newItemCategory, setNewItemCategory] = useState(categories[0]?.id || '');
   const [newItemStock, setNewItemStock] = useState('0');
   const [newItemPurchasePrice, setNewItemPurchasePrice] = useState('0.00');
+  const [newItemImageData, setNewItemImageData] = useState<string | null>(null);
 
   // Sale Modal State
   const [saleAccessoryId, setSaleAccessoryId] = useState<string | null>(null);
   const [saleQuantity, setSaleQuantity] = useState('1');
-  const [salePrice, setSalePrice] = useState('0.00');
+  const [salePrice, setSalePrice] = useState('');
   const [saleCustomerName, setSaleCustomerName] = useState('');
 
   // Purchase Modal State
@@ -50,25 +69,42 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const [editItemId, setEditItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemCategory, setEditItemCategory] = useState(categories[0]?.id || '');
+  const [editItemImageData, setEditItemImageData] = useState<string | null | undefined>(undefined);
 
   // Cart State
   const [cartItems, setCartItems] = useState<Array<{ accessoryId: string; quantity: number; soldPrice: number }>>([]);
-  const [addItemAccessoryId, setAddItemAccessoryId] = useState('');
+  const [addItemSearch, setAddItemSearch] = useState('');
+  const [cartMessage, setCartMessage] = useState('');
 
   const filteredAccessories = accessories.filter(item => {
     const matchesCategory = selectedCategory === 'all' || item.categoryId === selectedCategory;
     const matchesSearch = matchesSearchTerms(searchQuery, item.name);
     return matchesCategory && matchesSearch;
   });
+  const availableCartAccessories = accessories.filter(item =>
+    item.stock > 0 && matchesSearchTerms(addItemSearch, item.name)
+  );
+  const editingAccessory = accessories.find(item => item.id === editItemId);
+  const editImagePreview = editItemImageData === undefined
+    ? getAccessoryImageUrl(editingAccessory?.imagePath)
+    : editItemImageData || undefined;
 
-  const handleAddNewItem = (e: React.FormEvent) => {
+  const handleAddNewItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItemName || !newItemCategory) return;
-    onAddNewItem(newItemName, newItemCategory, parseInt(newItemStock, 10) || 0, parseFloat(newItemPurchasePrice) || 0);
+    const saved = await onAddNewItem(
+      newItemName,
+      newItemCategory,
+      parseInt(newItemStock, 10) || 0,
+      parseFloat(newItemPurchasePrice) || 0,
+      newItemImageData || undefined
+    );
+    if (!saved) return;
     setShowAddItem(false);
     setNewItemName('');
     setNewItemStock('0');
     setNewItemPurchasePrice('0.00');
+    setNewItemImageData(null);
   };
 
   const handleSaleSubmit = (e: React.FormEvent) => {
@@ -80,7 +116,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
     const quantity = parseInt(saleQuantity, 10) || 1;
     if (quantity < 1) return;
-    const soldPrice = parseFloat(salePrice);
+    const soldPrice = salePrice.trim() ? parseFloat(salePrice) : 0;
     if (!Number.isFinite(soldPrice) || soldPrice < 0) return;
     const nextCart = [...cartItems];
     const existingIndex = nextCart.findIndex(item => item.accessoryId === saleAccessoryId);
@@ -97,6 +133,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
 
     setCartItems(nextCart);
+    setAddItemSearch('');
+    setCartMessage(`${accessory.name} added to the bill.`);
     setSaleAccessoryId(null);
   };
 
@@ -109,13 +147,15 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setPurchasePriceInput('0.00');
   };
 
-  const handleEditItem = (e: React.FormEvent) => {
+  const handleEditItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editItemId || !editItemName || !editItemCategory || !onEditItem) return;
-    onEditItem(editItemId, editItemName, editItemCategory);
+    const saved = await onEditItem(editItemId, editItemName, editItemCategory, editItemImageData);
+    if (!saved) return;
     setEditItemId(null);
     setEditItemName('');
     setEditItemCategory(categories[0]?.id || '');
+    setEditItemImageData(undefined);
   };
 
   const handleQuantityChange = (item: Accessory, quantity: number) => {
@@ -136,11 +176,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setCartItems(cartItems.filter(i => i.accessoryId !== item.id));
   };
 
-  const addAnotherItem = () => {
-    if (!addItemAccessoryId) return;
-    setSaleAccessoryId(addItemAccessoryId);
+  const addAnotherItem = (accessoryId: string) => {
+    setSaleAccessoryId(accessoryId);
     setSaleQuantity('1');
-    setSalePrice('0.00');
+    setSalePrice('');
+    setCartMessage('');
   };
 
   const proceedToBill = () => {
@@ -148,6 +188,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     if (privacyMode && !saleCustomerName.trim()) return;
     onSellCart(cartItems, saleCustomerName.trim() || undefined);
     setCartItems([]);
+    setCartMessage('');
     setSaleAccessoryId(null);
     setSaleCustomerName('');
   };
@@ -213,6 +254,24 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               className="glass-input w-full"
             />
           </div>
+          <div className="w-full md:w-56">
+            <label className="block text-sm text-brand-silver mb-1">Item Image (optional)</label>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={event => void handleImageFileSelection(event, setNewItemImageData)}
+              className="glass-input w-full text-sm"
+            />
+            <p className="mt-1 text-xs text-brand-silver/70">Add now or later · JPG, PNG, WebP · Max 5 MB</p>
+            {newItemImageData && (
+              <div className="mt-2 flex items-center gap-2">
+                <AccessoryThumbnail name="New item preview" imageSrc={newItemImageData} className="h-16 w-16" />
+                <button type="button" onClick={() => setNewItemImageData(null)} className="text-xs text-red-300 hover:text-red-200">
+                  Remove image
+                </button>
+              </div>
+            )}
+          </div>
           <div className="w-full md:w-auto">
             <button type="submit" className="btn-secondary w-full">Save Item</button>
           </div>
@@ -255,6 +314,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-brand-darkest/80 border-b border-brand-cyan/20">
+                <th className="p-4 text-right text-brand-silver font-medium">Serial No.</th>
                 <th className="p-4 text-brand-silver font-medium">Accessory Name</th>
                 {!privacyMode && <th className="p-4 text-brand-silver font-medium">Category</th>}
                 {!privacyMode && <th className="p-4 text-brand-silver font-medium text-right">Purchase Rate</th>}
@@ -266,9 +326,15 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </thead>
             <tbody>
               {filteredAccessories.length > 0 ? (
-                filteredAccessories.map((item) => (
+                filteredAccessories.map((item, index) => (
                   <tr key={item.id} className="border-b border-white/5 hover:bg-brand-cyan/5 transition-colors">
-                    <td className="p-4 text-brand-light font-medium">{item.name}</td>
+                    <td className="p-4 text-right text-brand-silver">{index + 1}</td>
+                    <td className="p-4 text-brand-light font-medium">
+                      <div className="flex items-center gap-3">
+                        <AccessoryThumbnail name={item.name} imagePath={item.imagePath} className="h-16 w-16" />
+                        <span>{item.name}</span>
+                      </div>
+                    </td>
                     {privacyMode ? (
                       <td className="p-4">
                         <span className={`px-3 py-1 rounded-lg border text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
@@ -310,7 +376,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           onClick={() => {
                             setSaleAccessoryId(item.id);
                             setSaleQuantity('1');
-                            setSalePrice('0.00');
+                            setSalePrice('');
                             setSaleCustomerName('');
                           }}
                           className="p-2 rounded-lg bg-brand-darkest border border-brand-silver/20 text-brand-silver hover:bg-brand-dark hover:text-brand-light"
@@ -324,9 +390,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                             setEditItemId(item.id);
                             setEditItemName(item.name);
                             setEditItemCategory(item.categoryId);
+                            setEditItemImageData(undefined);
                           }}
                           className="p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-500"
-                          title="Edit accessory"
+                          title="Edit accessory details or image"
                         >
                           <Edit3 size={16} />
                         </button>
@@ -346,7 +413,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           onClick={() => {
                             setSaleAccessoryId(item.id);
                             setSaleQuantity('1');
-                            setSalePrice('0.00');
+                            setSalePrice('');
                             setSaleCustomerName('');
                           }}
                           className="inline-flex items-center gap-2 rounded-lg border border-brand-cyan/40 bg-brand-cyan/10 px-3 py-2 text-brand-cyan hover:bg-brand-cyan hover:text-brand-darkest"
@@ -362,7 +429,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={privacyMode ? 3 : 5} className="p-8 text-center text-brand-silver">
+                  <td colSpan={privacyMode ? 4 : 6} className="p-8 text-center text-brand-silver">
                     No accessories found matching your criteria.
                   </td>
                 </tr>
@@ -374,11 +441,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
       {/* Sale Modal */}
       {saleAccessoryId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-sm w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
-            <h3 className="text-xl font-medium text-brand-light mb-4">Sell Accessory</h3>
+            <h3 className="text-xl font-medium text-brand-light mb-4">
+              {cartItems.length > 0 ? 'Add Item to Bill' : 'Sell Accessory'}
+            </h3>
             <p className="text-brand-silver text-sm mb-4">
-              {accessories.find(a => a.id === saleAccessoryId)?.name}
+              <span className="flex items-center gap-3">
+                <AccessoryThumbnail
+                  name={accessories.find(a => a.id === saleAccessoryId)?.name || 'Accessory'}
+                  imagePath={accessories.find(a => a.id === saleAccessoryId)?.imagePath}
+                  className="h-16 w-16"
+                />
+                {accessories.find(a => a.id === saleAccessoryId)?.name}
+              </span>
             </p>
             <form onSubmit={handleSaleSubmit} className="space-y-4">
               <div>
@@ -394,7 +470,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-sm text-brand-silver mb-1">Sold Rate (per piece)</label>
+                <label className="block text-sm text-brand-silver mb-1">Sold Rate (per piece, leave blank if pending)</label>
                 <input 
                   type="number" 
                   step="0.01"
@@ -402,7 +478,6 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   value={salePrice}
                   onChange={e => setSalePrice(e.target.value)}
                   className="glass-input w-full"
-                  required
                 />
               </div>
               <div>
@@ -444,7 +519,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-sm w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
             <h3 className="text-xl font-medium text-brand-light mb-4">Add Stock</h3>
             <p className="text-brand-silver text-sm mb-4">
-              {accessories.find(a => a.id === purchaseAccessoryId)?.name}
+              <span className="flex items-center gap-3">
+                <AccessoryThumbnail
+                  name={accessories.find(a => a.id === purchaseAccessoryId)?.name || 'Accessory'}
+                  imagePath={accessories.find(a => a.id === purchaseAccessoryId)?.imagePath}
+                  className="h-16 w-16"
+                />
+                {accessories.find(a => a.id === purchaseAccessoryId)?.name}
+              </span>
             </p>
             <form onSubmit={handlePurchaseSubmit} className="space-y-4">
               <div>
@@ -491,9 +573,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
 
       {/* Edit Item Modal */}
-      {!privacyMode && editItemId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-brand-dark border border-brand-cyan/20 rounded-2xl p-6 max-w-sm w-full shadow-[0_0_20px_rgba(0,212,255,0.1)]">
+      {!privacyMode && editItemId && createPortal(
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-fade-in">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl border border-brand-cyan/20 bg-brand-dark p-6 shadow-[0_0_20px_rgba(0,212,255,0.1)]">
             <h3 className="text-xl font-medium text-brand-light mb-4">Edit Accessory</h3>
             <form onSubmit={handleEditItem} className="space-y-4">
               <div>
@@ -519,10 +601,35 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="block text-sm text-brand-silver mb-1">Item Image</label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={event => void handleImageFileSelection(event, setEditItemImageData)}
+                  className="glass-input w-full text-sm"
+                />
+                <p className="mt-1 text-xs text-brand-silver/70">JPG, PNG, WebP · Max 5 MB</p>
+                {editImagePreview && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <AccessoryThumbnail name={`${editItemName} preview`} imageSrc={editImagePreview} className="h-16 w-16" />
+                    <button
+                      type="button"
+                      onClick={() => setEditItemImageData(null)}
+                      className="text-sm text-red-300 hover:text-red-200"
+                    >
+                      Remove image
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="flex gap-3 justify-end mt-6">
                 <button 
                   type="button" 
-                  onClick={() => setEditItemId(null)}
+                  onClick={() => {
+                    setEditItemId(null);
+                    setEditItemImageData(undefined);
+                  }}
                   className="px-4 py-2 rounded-lg border border-brand-silver/20 text-brand-silver hover:bg-white/5 transition-all"
                 >
                   Cancel
@@ -536,7 +643,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Cart / Billing Modal */}
@@ -557,14 +665,29 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 />
               </div>
 
+              {cartMessage && (
+                <p role="status" className="rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 text-sm text-green-300">
+                  {cartMessage}
+                </p>
+              )}
+
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {cartItems.map(item => {
                   const accessory = accessories.find(a => a.id === item.accessoryId);
                   return (
                     <div key={item.accessoryId} className="flex justify-between items-center p-3 bg-brand-darkest rounded-lg border border-brand-cyan/20">
-                      <div>
+                      <div className="flex items-center gap-3">
+                        <AccessoryThumbnail
+                          name={accessory?.name || 'Unknown Item'}
+                          imagePath={accessory?.imagePath}
+                          className="h-16 w-16"
+                        />
+                        <div>
                         <p className="text-brand-light font-medium">{accessory?.name || 'Unknown Item'}</p>
-                        <p className="text-brand-silver text-sm">{item.quantity} × PKR {item.soldPrice.toFixed(2)}</p>
+                        <p className="text-brand-silver text-sm">
+                          {item.quantity} × {item.soldPrice > 0 ? `PKR ${item.soldPrice.toFixed(2)}` : 'Payment pending'}
+                        </p>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <button type="button" onClick={() => handleQuantityChange(accessory!, item.quantity - 1)} className="p-2 rounded-lg border border-red-500/30 text-red-400" title="Decrease quantity">
@@ -585,27 +708,49 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
               <div className="flex flex-col gap-4">
                 <div>
-                  <label className="block text-sm text-brand-silver mb-1">Add another available item</label>
-                  <div className="flex gap-2">
-                    <select
-                      value={addItemAccessoryId}
-                      onChange={e => setAddItemAccessoryId(e.target.value)}
-                      className="glass-input w-full text-brand-light bg-brand-darkest"
-                    >
-                      <option value="" className="bg-brand-dark">Select an item</option>
-                      {accessories.filter(item => item.stock > 0).map(item => (
-                        <option key={item.id} value={item.id} className="bg-brand-dark">
-                          {item.name} — {item.stock} available
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" onClick={addAnotherItem} className="btn-secondary whitespace-nowrap">Add Item</button>
+                  <label htmlFor="bill-item-search" className="block text-sm text-brand-silver mb-1">Search and choose another available item</label>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-cyan/50" size={16} />
+                    <input
+                      id="bill-item-search"
+                      type="search"
+                      aria-label="Search available items to add to the bill"
+                      placeholder="Type an item name..."
+                      value={addItemSearch}
+                      onChange={event => setAddItemSearch(event.target.value)}
+                      className="glass-input w-full pl-9 text-sm"
+                    />
+                    {addItemSearch.trim() && (
+                      <ul
+                        role="listbox"
+                        aria-label="Matching available items"
+                        className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-xl border border-brand-cyan/30 bg-brand-darkest shadow-xl"
+                      >
+                        {availableCartAccessories.length > 0 ? availableCartAccessories.map(item => (
+                          <li key={item.id} role="option" aria-selected="false">
+                            <button
+                              type="button"
+                              onClick={() => addAnotherItem(item.id)}
+                              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-brand-light hover:bg-brand-cyan/10"
+                            >
+                              <span className="flex min-w-0 items-center gap-3">
+                                <AccessoryThumbnail name={item.name} imagePath={item.imagePath} className="h-16 w-16" />
+                                <span className="truncate">{item.name}</span>
+                              </span>
+                              <span className="whitespace-nowrap text-xs text-brand-silver">{item.stock} available</span>
+                            </button>
+                          </li>
+                        )) : (
+                          <li className="px-4 py-3 text-sm text-brand-silver">No matching available items.</li>
+                        )}
+                      </ul>
+                    )}
                   </div>
                 </div>
               </div>
 
               <div className="flex justify-end gap-3">
-                <button type="button" onClick={() => setCartItems([])} className="px-4 py-2 rounded-lg border border-brand-silver/20 text-brand-silver">
+                <button type="button" onClick={() => { setCartItems([]); setCartMessage(''); }} className="px-4 py-2 rounded-lg border border-brand-silver/20 text-brand-silver">
                   Clear Bill
                 </button>
                 <button type="submit" className="btn-primary py-2">

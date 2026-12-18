@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
+import { isPendingPayment } from '../types';
 import type { Accessory, Category, Transaction } from '../types';
-import { Search, User, TrendingDown, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle, Share2, RotateCcw } from 'lucide-react';
+import { Search, User, Calendar, Filter, X, Receipt, Edit2, Save, AlertTriangle, Share2, RotateCcw } from 'lucide-react';
 import { matchesSearchTerms } from '../utils/search';
+import { AccessoryThumbnail } from './AccessoryThumbnail';
 
 interface SoldHistoryProps {
   accessories: Accessory[];
@@ -36,11 +38,12 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
   const [dateTo, setDateTo] = useState('');
   const [editState, setEditState] = useState<EditState | null>(null);
   const [undoingTxId, setUndoingTxId] = useState<string | null>(null);
+  const [undoConfirmation, setUndoConfirmation] = useState<{ transaction: Transaction; itemName: string } | null>(null);
 
   // Only sale transactions, sorted newest first
   const salesOnly = useMemo(() =>
     transactions
-      .filter(tx => tx.type === 'sale')
+      .filter(tx => tx.type === 'sale' && !isPendingPayment(tx))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [transactions]
   );
@@ -117,14 +120,13 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
     setEditState(null);
   };
 
-  const undoSale = async (tx: Transaction, itemName: string) => {
-    if (!onUndoSale || !window.confirm(`Undo the sale of ${tx.quantity} ${itemName}? The item will be returned to stock.`)) {
-      return;
-    }
-
-    setUndoingTxId(tx.id);
+  const confirmUndoSale = async () => {
+    if (!onUndoSale || !undoConfirmation) return;
+    const transaction = undoConfirmation.transaction;
+    setUndoingTxId(transaction.id);
     try {
-      await onUndoSale(tx.id);
+      await onUndoSale(transaction.id);
+      setUndoConfirmation(null);
     } finally {
       setUndoingTxId(null);
     }
@@ -311,9 +313,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                       </td>
                       <td className="p-4">
                         <div className="flex items-center gap-2">
-                          <div className="p-1.5 rounded-lg bg-brand-dark/50 border border-brand-silver/20">
-                            <TrendingDown size={13} className="text-brand-silver" />
-                          </div>
+                          <AccessoryThumbnail name={item?.name || 'Deleted Item'} imagePath={item?.imagePath} className="h-16 w-16" />
                           <span className="text-brand-light font-medium text-sm">
                             {item?.name || <span className="text-red-400 italic">Deleted Item</span>}
                           </span>
@@ -387,7 +387,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                             )}
                             {onUndoSale && (
                               <button
-                                onClick={() => void undoSale(tx, item?.name || 'Deleted Item')}
+                                onClick={() => setUndoConfirmation({ transaction: tx, itemName: item?.name || 'Deleted Item' })}
                                 disabled={undoingTxId === tx.id}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 hover:border-red-500/60 transition-all disabled:cursor-wait disabled:opacity-60"
                                 title="Undo this sale and restore the item to stock"
@@ -445,9 +445,16 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                 <div className="p-2 rounded-xl bg-brand-cyan/10 border border-brand-cyan/30">
                   <Edit2 size={18} className="text-brand-cyan" />
                 </div>
-                <div>
+                <div className="flex items-center gap-2">
+                  <AccessoryThumbnail
+                    name={editingItem?.name || 'Unknown Item'}
+                    imagePath={editingItem?.imagePath}
+                    className="h-16 w-16"
+                  />
+                  <div>
                   <h3 className="text-lg font-semibold text-brand-light">Edit Sale Record</h3>
                   <p className="text-xs text-brand-silver mt-0.5">{editingItem?.name || 'Unknown Item'}</p>
+                  </div>
                 </div>
               </div>
               <button
@@ -555,6 +562,41 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {undoConfirmation && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-sm rounded-2xl border border-red-500/30 bg-brand-dark p-6 shadow-2xl">
+            <h3 className="text-xl font-medium text-brand-light">Undo this sale?</h3>
+            <div className="mt-4 flex items-center gap-3">
+              <AccessoryThumbnail
+                name={undoConfirmation.itemName}
+                imagePath={accessories.find(item => item.id === undoConfirmation.transaction.accessoryId)?.imagePath}
+                className="h-16 w-16"
+              />
+              <p className="text-sm text-brand-silver">
+                Return {undoConfirmation.transaction.quantity} {undoConfirmation.itemName} to stock?
+              </p>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setUndoConfirmation(null)}
+                className="rounded-lg border border-brand-silver/20 px-4 py-2 text-brand-silver"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmUndoSale()}
+                disabled={undoingTxId === undoConfirmation.transaction.id}
+                className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-red-300 disabled:opacity-50"
+              >
+                {undoingTxId === undoConfirmation.transaction.id ? 'Undoing…' : 'Undo Sale'}
+              </button>
+            </div>
           </div>
         </div>
       )}

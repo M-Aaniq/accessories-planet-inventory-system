@@ -23,6 +23,17 @@ async function migrate() {
     }
 
     try {
+      await connection.query("ALTER TABLE accessories ADD COLUMN imagePath VARCHAR(255) DEFAULT NULL;");
+      console.log('Added imagePath to accessories.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') {
+        console.log('imagePath already exists in accessories.');
+      } else {
+        throw e;
+      }
+    }
+
+    try {
       await connection.query("ALTER TABLE transactions ADD COLUMN price DECIMAL(10,2) DEFAULT 0.00;");
       console.log('Added price to transactions.');
     } catch (e) {
@@ -50,6 +61,17 @@ async function migrate() {
     } catch (e) {
       if (e.code === 'ER_DUP_KEYNAME') {
         console.log('Transaction date index already exists.');
+      } else {
+        throw e;
+      }
+    }
+
+    try {
+      await connection.query('CREATE INDEX idx_transactions_pending_date ON transactions (type, price, date);');
+      console.log('Added pending transaction lookup index.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_KEYNAME') {
+        console.log('Pending transaction lookup index already exists.');
       } else {
         throw e;
       }

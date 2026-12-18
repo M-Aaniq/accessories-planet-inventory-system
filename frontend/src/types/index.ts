@@ -9,6 +9,7 @@ export interface Accessory {
   name: string;
   stock: number;
   purchasePrice?: number;
+  imagePath?: string | null;
 }
 
 export interface Transaction {
@@ -20,6 +21,9 @@ export interface Transaction {
   date: string;
   customerName?: string | null;
 }
+
+export const isPendingPayment = (transaction: Transaction) =>
+  transaction.type === 'sale' && (transaction.price || 0) <= 0;
 
 // Temporary Mock Data for testing the UI
 export const mockCategories: Category[] = [

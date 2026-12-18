@@ -1,23 +1,38 @@
 import React, { useState } from 'react';
+import { isPendingPayment } from '../types';
 import type { Accessory, Category, Transaction } from '../types';
-import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search, ShoppingCart } from 'lucide-react';
+import { Package, TrendingUp, TrendingDown, AlertCircle, Wallet, Edit, Search, ShoppingCart, Clock3 } from 'lucide-react';
 import { matchesSearchTerms } from '../utils/search';
+import { AccessoryThumbnail } from './AccessoryThumbnail';
 
 interface DashboardProps {
   accessories: Accessory[];
   categories: Category[];
   transactions: Transaction[];
+  pendingTransactions: Transaction[];
   summary: {
     totalTransactions: number;
     totalRevenue: number;
     costOfGoodsSold: number;
+    pendingPaymentCount: number;
   };
   onGoToInventory: () => void;
+  onGoToPendingPayments: () => void;
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
   privacyMode?: boolean;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, transactions, summary, onGoToInventory, onEditTransaction, privacyMode = false }) => {
+export const Dashboard: React.FC<DashboardProps> = ({
+  accessories,
+  categories,
+  transactions,
+  pendingTransactions,
+  summary,
+  onGoToInventory,
+  onGoToPendingPayments,
+  onEditTransaction,
+  privacyMode = false
+}) => {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editQuantity, setEditQuantity] = useState('1');
   const [editPrice, setEditPrice] = useState('0.00');
@@ -61,14 +76,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
   );
   const renderProductRows = (items: Accessory[]) => items.map(item => (
     <div key={item.id} className="flex items-center justify-between gap-4 p-5">
-      <div>
-        <p className="flex flex-wrap items-baseline gap-x-2 font-medium text-brand-light">
-          <span>{item.name}</span>
-          <span className="text-sm font-normal text-brand-cyan/80">
-            ({categoryNames.get(item.categoryId) || 'Uncategorized'})
-          </span>
-        </p>
-        <p className="mt-1 text-xs text-brand-silver">{item.stock} {item.stock === 1 ? 'piece' : 'pieces'} available</p>
+      <div className="flex min-w-0 items-center gap-3">
+        <AccessoryThumbnail name={item.name} imagePath={item.imagePath} className="h-16 w-16" />
+        <div>
+          <p className="flex flex-wrap items-baseline gap-x-2 font-medium text-brand-light">
+            <span>{item.name}</span>
+            <span className="text-sm font-normal text-brand-cyan/80">
+              ({categoryNames.get(item.categoryId) || 'Uncategorized'})
+            </span>
+          </p>
+          <p className="mt-1 text-xs text-brand-silver">{item.stock} {item.stock === 1 ? 'piece' : 'pieces'} available</p>
+        </div>
       </div>
       <p className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-bold ${item.stock < 2 ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-brand-cyan/30 bg-brand-cyan/10 text-brand-cyan'}`}>
         {item.stock === 0 ? 'Out of stock' : item.stock < 2 ? 'Low Stock' : 'Available'}
@@ -182,7 +200,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-6 border border-brand-cyan/20 shadow-lg hover:border-brand-cyan/50 hover:shadow-[0_0_15px_rgba(0,212,255,0.1)] transition-all">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg text-brand-silver">Total Stock</h3>
@@ -215,6 +233,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
           <p className="text-4xl font-bold text-brand-light drop-shadow-[0_0_10px_rgba(255,255,255,0.2)]">{summary.totalTransactions}</p>
           <p className="text-sm text-brand-cyan/80 mt-2">Total transactions recorded</p>
         </div>
+
+        <button
+          type="button"
+          onClick={onGoToPendingPayments}
+          className="bg-amber-500/10 backdrop-blur-md rounded-2xl p-6 border border-amber-400/30 text-left transition-all hover:border-amber-300/60"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg text-brand-silver">Pending Payments</h3>
+            <div className="p-3 bg-amber-500/10 rounded-xl border border-amber-400/30">
+              <Clock3 className="text-amber-300" size={24} />
+            </div>
+          </div>
+          <p className="text-4xl font-bold text-brand-light">{summary.pendingPaymentCount}</p>
+          <p className="text-sm text-amber-200/80 mt-2">Sales without an entered rate</p>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -224,7 +257,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
             <ul className="space-y-4">
               {lowStockItems.map(item => (
                 <li key={item.id} className="flex justify-between items-center bg-brand-darkest/50 p-4 rounded-xl border border-white/5">
-                  <span className="font-medium text-brand-light">{item.name}</span>
+                  <div className="flex items-center gap-3">
+                    <AccessoryThumbnail name={item.name} imagePath={item.imagePath} className="h-16 w-16" />
+                    <span className="font-medium text-brand-light">{item.name}</span>
+                  </div>
                   <span className="px-3 py-1 bg-red-500/20 text-red-300 border border-red-500/30 rounded-lg text-sm font-bold shadow-[0_0_10px_rgba(239,68,68,0.2)]">
                     {item.stock} {item.stock === 1 ? 'piece' : 'pieces'} left
                   </span>
@@ -249,12 +285,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
                       <div className={`p-2 rounded-lg border ${isPurchase ? 'bg-brand-cyan/10 border-brand-cyan/30 text-brand-cyan shadow-[0_0_8px_rgba(0,212,255,0.2)]' : 'bg-brand-dark/50 border-brand-silver/20 text-brand-silver'}`}>
                         {isPurchase ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
                       </div>
-                      <div>
-                        <p className="font-medium text-brand-light">{item?.name || 'Unknown Item'}</p>
-                        <p className="text-xs text-brand-silver">{new Date(tx.date).toLocaleString()}</p>
-                        {!isPurchase && !privacyMode && tx.customerName && (
-                          <p className="text-xs text-brand-cyan/80 mt-0.5">👤 {tx.customerName}</p>
-                        )}
+                      <div className="flex items-center gap-2">
+                        <AccessoryThumbnail name={item?.name || 'Unknown Item'} imagePath={item?.imagePath} className="h-16 w-16" />
+                        <div>
+                          <p className="font-medium text-brand-light">{item?.name || 'Unknown Item'}</p>
+                          <p className="text-xs text-brand-silver">{new Date(tx.date).toLocaleString()}</p>
+                          {!isPurchase && !privacyMode && tx.customerName && (
+                            <p className="text-xs text-brand-cyan/80 mt-0.5">👤 {tx.customerName}</p>
+                          )}
+                        </div>
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-1">
@@ -263,7 +302,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
                           {isPurchase ? '+' : '-'}{tx.quantity}
                         </span>
                         <span className="text-xs text-brand-silver mt-1">
-                          PKR {privacyMode ? '***' : ((tx.price || 0) * tx.quantity).toFixed(2)}
+                          {isPendingPayment(tx) ? 'Payment pending' : `PKR ${privacyMode ? '***' : ((tx.price || 0) * tx.quantity).toFixed(2)}`}
                         </span>
                       </div>
                       {!privacyMode && onEditTransaction && (
@@ -288,6 +327,47 @@ export const Dashboard: React.FC<DashboardProps> = ({ accessories, categories, t
             <p className="text-brand-silver italic">No recent transactions.</p>
           )}
         </div>
+      </div>
+
+      <div className="bg-brand-dark/30 backdrop-blur-sm rounded-2xl p-6 border border-amber-400/15">
+        <div className="mb-5 flex flex-col gap-3 border-b border-amber-400/20 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-xl font-medium text-brand-light">Pending Payments</h3>
+            <p className="mt-1 text-sm text-brand-silver">Sales that still need a sold amount entered</p>
+          </div>
+          <button type="button" onClick={onGoToPendingPayments} className="text-sm font-medium text-amber-200 hover:text-brand-light">
+            View all pending sales
+          </button>
+        </div>
+        {pendingTransactions.length > 0 ? (
+          <ul className="max-h-[320px] space-y-3 overflow-y-auto pr-2">
+            {pendingTransactions.slice(0, 5).map(transaction => {
+              const accessory = accessories.find(item => item.id === transaction.accessoryId);
+              return (
+                <li key={transaction.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/5 bg-brand-darkest/50 p-4">
+                  <div className="flex items-center gap-3">
+                    <AccessoryThumbnail name={accessory?.name || 'Unknown Item'} imagePath={accessory?.imagePath} className="h-16 w-16" />
+                    <div>
+                      <p className="font-medium text-brand-light">{accessory?.name || 'Unknown Item'}</p>
+                      <p className="mt-1 text-xs text-brand-silver">
+                        {new Date(transaction.date).toLocaleString()}
+                        {!privacyMode && transaction.customerName ? ` · ${transaction.customerName}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm text-brand-silver">{transaction.quantity} {transaction.quantity === 1 ? 'unit' : 'units'}</span>
+                    <span className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-200">
+                      Amount pending
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-brand-silver italic">No sales are awaiting an amount.</p>
+        )}
       </div>
 
       {/* Edit Transaction Modal */}

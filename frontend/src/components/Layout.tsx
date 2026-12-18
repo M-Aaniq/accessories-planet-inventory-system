@@ -1,5 +1,5 @@
 import React from 'react';
-import { PackageSearch, TrendingUp, Settings, History } from 'lucide-react';
+import { PackageSearch, TrendingUp, Settings, History, Wallet } from 'lucide-react';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -13,6 +13,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTa
     { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
     { id: 'inventory', label: 'Inventory', icon: PackageSearch },
     { id: 'categories', label: 'Categories', icon: Settings },
+    { id: 'pendingPayments', label: 'Pending Payments', icon: Wallet },
     { id: 'soldHistory', label: 'Sold History', icon: History },
   ];
 
