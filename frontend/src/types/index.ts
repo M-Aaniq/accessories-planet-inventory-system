@@ -20,6 +20,7 @@ export interface Transaction {
   price?: number;
   date: string;
   customerName?: string | null;
+  billId?: string | null;
 }
 
 export const isPendingPayment = (transaction: Transaction) =>

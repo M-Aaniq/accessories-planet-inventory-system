@@ -56,6 +56,17 @@ async function migrate() {
     }
 
     try {
+      await connection.query("ALTER TABLE transactions ADD COLUMN billId VARCHAR(255) DEFAULT NULL;");
+      console.log('Added billId to transactions.');
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') {
+        console.log('billId already exists in transactions.');
+      } else {
+        throw e;
+      }
+    }
+
+    try {
       await connection.query('CREATE INDEX idx_transactions_date ON transactions (date);');
       console.log('Added transaction date index.');
     } catch (e) {

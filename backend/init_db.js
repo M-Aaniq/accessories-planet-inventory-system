@@ -56,6 +56,7 @@ async function initializeDatabase() {
         price DECIMAL(10,2) DEFAULT 0.00,
         date DATETIME NOT NULL,
         customerName VARCHAR(255) DEFAULT NULL,
+        billId VARCHAR(255) DEFAULT NULL,
         FOREIGN KEY (accessoryId) REFERENCES accessories(id) ON DELETE CASCADE
       )
     `);
@@ -64,6 +65,12 @@ async function initializeDatabase() {
     // Keep existing installations compatible with the current application.
     try {
       await connection.query("ALTER TABLE transactions ADD COLUMN customerName VARCHAR(255) DEFAULT NULL;");
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+
+    try {
+      await connection.query("ALTER TABLE transactions ADD COLUMN billId VARCHAR(255) DEFAULT NULL;");
     } catch (error) {
       if (error.code !== 'ER_DUP_FIELDNAME') throw error;
     }

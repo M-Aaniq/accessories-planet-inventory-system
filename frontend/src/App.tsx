@@ -537,18 +537,21 @@ function App() {
     }
   };
 
-  const handleShareSaleReceipt = async (transaction: Transaction, itemName: string) => {
+  const handleShareSaleReceipt = async (transaction: Transaction) => {
     try {
+      const billTransactions = transaction.billId
+        ? transactions.filter(item => item.billId === transaction.billId)
+        : [transaction];
       await shareReceiptPdf({
-        transactionId: transaction.id,
+        transactionId: transaction.billId || transaction.id,
         customerName: transaction.customerName || null,
         date: transaction.date,
-        items: [{
-          itemName,
-          quantity: transaction.quantity,
-          soldPrice: transaction.price || 0,
-          imagePath: accessories.find(item => item.id === transaction.accessoryId)?.imagePath
-        }]
+        items: billTransactions.map(item => ({
+          itemName: accessories.find(accessory => accessory.id === item.accessoryId)?.name || 'Deleted Item',
+          quantity: item.quantity,
+          soldPrice: item.price || 0,
+          imagePath: accessories.find(accessory => accessory.id === item.accessoryId)?.imagePath
+        }))
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;

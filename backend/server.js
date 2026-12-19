@@ -51,7 +51,8 @@ const formatTransaction = (row) => ({
   quantity: row.quantity,
   price: parseFloat(row.price) || 0,
   date: row.date,
-  customerName: row.customerName || null
+  customerName: row.customerName || null,
+  billId: row.billId || null
 });
 
 const isPositiveInteger = (value) => Number.isInteger(Number(value)) && Number(value) > 0;
@@ -598,6 +599,12 @@ app.put('/api/transactions/:id', async (req, res) => {
         'UPDATE transactions SET quantity = ?, price = ?, customerName = ? WHERE id = ?',
         [normalizedQuantity, normalizedPrice, finalCustomerName, id]
       );
+      if (tx.billId && req.body.customerName !== undefined) {
+        await connection.query(
+          'UPDATE transactions SET customerName = ? WHERE billId = ?',
+          [finalCustomerName, tx.billId]
+        );
+      }
 
       await connection.commit();
       res.json({ message: 'Transaction updated successfully' });
@@ -698,7 +705,8 @@ app.post('/api/sales', async (req, res) => {
     try {
       await connection.beginTransaction();
       const receiptItems = [];
-      const transactionIds = [];
+      const billId = `bill-${randomUUID()}`;
+      const saleDate = new Date();
 
       for (const item of normalizedItems) {
         const [rows] = await connection.query(
@@ -721,11 +729,10 @@ app.post('/api/sales', async (req, res) => {
 
         const txId = 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
         await connection.query(
-          'INSERT INTO transactions (id, accessoryId, type, quantity, price, date, customerName) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [txId, item.accessoryId, 'sale', item.quantity, item.soldPrice, new Date(), finalCustomerName]
+          'INSERT INTO transactions (id, accessoryId, type, quantity, price, date, customerName, billId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [txId, item.accessoryId, 'sale', item.quantity, item.soldPrice, saleDate, finalCustomerName, billId]
         );
 
-        transactionIds.push(txId);
         receiptItems.push({
           itemName: rows[0].name,
           imagePath: rows[0].imagePath || null,
@@ -738,9 +745,9 @@ app.post('/api/sales', async (req, res) => {
       res.json({
         message: 'Multi-item sale completed successfully',
         receipt: {
-          transactionId: transactionIds[0],
+          transactionId: billId,
           customerName: finalCustomerName,
-          date: new Date().toISOString(),
+          date: saleDate.toISOString(),
           items: receiptItems
         }
       });

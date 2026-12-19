@@ -10,7 +10,7 @@ interface SoldHistoryProps {
   categories: Category[];
   transactions: Transaction[];
   onEditTransaction?: (id: string, quantity: number, price: number, customerName?: string) => void;
-  onShareReceipt?: (transaction: Transaction, itemName: string) => void | Promise<void>;
+  onShareReceipt?: (transaction: Transaction) => void | Promise<void>;
   onUndoSale?: (id: string) => void | Promise<void>;
   privacyMode?: boolean;
 }
@@ -77,6 +77,17 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
       return matchesSearch && matchesCustomer && matchesCategory && matchesFrom && matchesTo;
     });
   }, [salesOnly, searchQuery, filterCustomer, filterCategory, dateFrom, dateTo, accessories]);
+
+  const filteredSaleGroups = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    for (const transaction of filteredSales) {
+      const billKey = transaction.billId || transaction.id;
+      const group = groups.get(billKey);
+      if (group) group.push(transaction);
+      else groups.set(billKey, [transaction]);
+    }
+    return [...groups.entries()].map(([billKey, group]) => ({ billKey, transactions: group }));
+  }, [filteredSales]);
 
   // Summary stats from filtered results
   const totalRevenue = filteredSales.reduce((sum, tx) => sum + (tx.quantity * (tx.price || 0)), 0);
@@ -167,7 +178,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
           <p className="text-xs text-brand-silver mb-1">Total Revenue</p>
           <p className="text-xl font-bold text-brand-light">PKR {privacyMode ? '***' : totalRevenue.toFixed(2)}</p>
-          <p className="text-xs text-brand-cyan/70 mt-1">From {filteredSales.length} sale{filteredSales.length !== 1 ? 's' : ''}</p>
+          <p className="text-xs text-brand-cyan/70 mt-1">From {filteredSaleGroups.length} bill{filteredSaleGroups.length !== 1 ? 's' : ''}</p>
         </div>
         <div className="bg-brand-dark/40 backdrop-blur-md rounded-2xl p-5 border border-brand-cyan/20 hover:border-brand-cyan/40 transition-all">
           <p className="text-xs text-brand-silver mb-1">Net Profit</p>
@@ -262,20 +273,20 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
       {/* Sales Table */}
       <div className="glass-panel overflow-hidden">
         <div className="overflow-x-auto">
-          {filteredSales.length > 0 ? (
+          {filteredSaleGroups.length > 0 ? (
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-brand-darkest/80 border-b border-brand-cyan/20">
                   <th className="p-4 text-brand-silver font-medium text-sm">
                     <div className="flex items-center gap-2"><Calendar size={14} /> Date & Time</div>
                   </th>
-                  <th className="p-4 text-brand-silver font-medium text-sm">Item Name</th>
-                  <th className="p-4 text-brand-silver font-medium text-sm">Category</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm">Items</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm">Categories</th>
                   <th className="p-4 text-brand-silver font-medium text-sm">
                     <div className="flex items-center gap-2"><User size={14} /> Customer</div>
                   </th>
-                  <th className="p-4 text-brand-silver font-medium text-sm text-center">Qty</th>
-                  <th className="p-4 text-brand-silver font-medium text-sm text-right">Rate</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-center">Units</th>
+                  <th className="p-4 text-brand-silver font-medium text-sm text-right">Rates</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Total Sale</th>
                   <th className="p-4 text-brand-silver font-medium text-sm text-right">Profit</th>
                   {!privacyMode && (onEditTransaction || onShareReceipt || onUndoSale) && (
@@ -284,17 +295,19 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {filteredSales.map((tx, idx) => {
-                  const item = accessories.find(a => a.id === tx.accessoryId);
-                  const cat = item ? categories.find(c => c.id === item.categoryId) : undefined;
-                  const totalSale = tx.quantity * (tx.price || 0);
-                  const cost = tx.quantity * (item?.purchasePrice || 0);
-                  const profit = totalSale - cost;
-                  const isBeingEdited = editState?.txId === tx.id;
+                {filteredSaleGroups.map(({ billKey, transactions: billTransactions }, idx) => {
+                  const tx = billTransactions[0];
+                  const billTotal = billTransactions.reduce((sum, item) => sum + item.quantity * (item.price || 0), 0);
+                  const billCost = billTransactions.reduce((sum, item) => {
+                    const accessory = accessories.find(entry => entry.id === item.accessoryId);
+                    return sum + item.quantity * (accessory?.purchasePrice || 0);
+                  }, 0);
+                  const billProfit = billTotal - billCost;
+                  const isBeingEdited = billTransactions.some(item => editState?.txId === item.id);
 
                   return (
                     <tr
-                      key={tx.id}
+                      key={billKey}
                       className={`border-b border-white/5 transition-colors ${
                         isBeingEdited
                           ? 'bg-brand-cyan/10 border-brand-cyan/30'
@@ -312,17 +325,36 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                         </p>
                       </td>
                       <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          <AccessoryThumbnail name={item?.name || 'Deleted Item'} imagePath={item?.imagePath} className="h-16 w-16" />
-                          <span className="text-brand-light font-medium text-sm">
-                            {item?.name || <span className="text-red-400 italic">Deleted Item</span>}
-                          </span>
+                        <div className="space-y-2">
+                          {billTransactions.map(itemTransaction => {
+                            const accessory = accessories.find(entry => entry.id === itemTransaction.accessoryId);
+                            return (
+                              <div key={itemTransaction.id} className="flex items-center gap-2">
+                                <AccessoryThumbnail name={accessory?.name || 'Deleted Item'} imagePath={accessory?.imagePath} className="h-12 w-12" />
+                                <div>
+                                  <span className="text-brand-light font-medium text-sm">
+                                    {accessory?.name || <span className="text-red-400 italic">Deleted Item</span>}
+                                  </span>
+                                  <p className="text-xs text-brand-silver">
+                                    {itemTransaction.quantity} × PKR {(itemTransaction.price || 0).toFixed(2)}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </td>
                       <td className="p-4">
-                        <span className="px-2 py-1 bg-brand-cyan/10 text-brand-cyan border border-brand-cyan/20 rounded-lg text-xs font-medium">
-                          {cat?.name || '—'}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          {[...new Set(billTransactions.map(itemTransaction => {
+                            const accessory = accessories.find(entry => entry.id === itemTransaction.accessoryId);
+                            return categories.find(category => category.id === accessory?.categoryId)?.name || '—';
+                          }))].map(categoryName => (
+                            <span key={categoryName} className="px-2 py-1 bg-brand-cyan/10 text-brand-cyan border border-brand-cyan/20 rounded-lg text-xs font-medium">
+                              {categoryName}
+                            </span>
+                          ))}
+                        </div>
                       </td>
                       <td className="p-4">
                         {privacyMode ? (
@@ -342,60 +374,74 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
                       </td>
                       <td className="p-4 text-center">
                         <span className="px-3 py-1 rounded-lg bg-brand-darkest border border-white/10 text-brand-light text-sm font-bold">
-                          {tx.quantity}
+                          {billTransactions.reduce((sum, item) => sum + item.quantity, 0)}
                         </span>
                       </td>
                       <td className="p-4 text-right text-brand-silver text-sm">
-                        PKR {(tx.price || 0).toFixed(2)}
+                        {billTransactions.map(item => (
+                          <p key={item.id}>PKR {(item.price || 0).toFixed(2)}</p>
+                        ))}
                       </td>
                       <td className="p-4 text-right">
                         <span className="text-brand-light font-semibold text-sm">
-                          PKR {totalSale.toFixed(2)}
+                          PKR {billTotal.toFixed(2)}
                         </span>
                       </td>
                       <td className="p-4 text-right">
-                        <span className={`font-semibold text-sm ${privacyMode ? 'text-brand-silver' : profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                          {privacyMode ? '***' : `${profit >= 0 ? '+' : ''}PKR ${profit.toFixed(2)}`}
+                        <span className={`font-semibold text-sm ${privacyMode ? 'text-brand-silver' : billProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          {privacyMode ? '***' : `${billProfit >= 0 ? '+' : ''}PKR ${billProfit.toFixed(2)}`}
                         </span>
                       </td>
                       {!privacyMode && (onEditTransaction || onShareReceipt || onUndoSale) && (
                         <td className="p-4 text-center">
                           <div className="flex items-center justify-center gap-2">
-                            {onEditTransaction && (
-                              <button
-                                onClick={() => openEdit(tx)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                                  isBeingEdited
-                                    ? 'bg-brand-cyan/30 text-brand-cyan border border-brand-cyan/50 shadow-[0_0_8px_rgba(0,212,255,0.3)]'
-                                    : 'bg-brand-dark/60 border border-brand-cyan/20 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/50'
-                                }`}
-                                title="Edit this sale record"
-                              >
-                                <Edit2 size={12} />
-                                {isBeingEdited ? 'Editing…' : 'Edit'}
-                              </button>
-                            )}
                             {onShareReceipt && (
                               <button
-                                onClick={() => void onShareReceipt(tx, item?.name || 'Deleted Item')}
+                                onClick={() => void onShareReceipt(tx)}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-cyan/10 border border-brand-cyan/30 text-brand-cyan hover:bg-brand-cyan/20 hover:border-brand-cyan/60 transition-all"
-                                title="Share receipt PDF for this sale"
+                                title="Share receipt PDF for this bill"
                               >
                                 <Share2 size={12} />
                                 Share PDF
                               </button>
                             )}
-                            {onUndoSale && (
-                              <button
-                                onClick={() => setUndoConfirmation({ transaction: tx, itemName: item?.name || 'Deleted Item' })}
-                                disabled={undoingTxId === tx.id}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 hover:border-red-500/60 transition-all disabled:cursor-wait disabled:opacity-60"
-                                title="Undo this sale and restore the item to stock"
-                              >
-                                <RotateCcw size={12} />
-                                {undoingTxId === tx.id ? 'Undoing…' : 'Undo Sale'}
-                              </button>
-                            )}
+                            <div className="flex flex-col gap-1">
+                              {billTransactions.map(itemTransaction => {
+                                const accessory = accessories.find(entry => entry.id === itemTransaction.accessoryId);
+                                return (
+                                  <div key={itemTransaction.id} className="flex items-center gap-1">
+                                    {onEditTransaction && (
+                                      <button
+                                        onClick={() => openEdit(itemTransaction)}
+                                        className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                                          editState?.txId === itemTransaction.id
+                                            ? 'bg-brand-cyan/30 text-brand-cyan border border-brand-cyan/50'
+                                            : 'bg-brand-dark/60 border border-brand-cyan/20 text-brand-cyan hover:bg-brand-cyan/20'
+                                        }`}
+                                        title={`Edit ${accessory?.name || 'sale item'}`}
+                                      >
+                                        <Edit2 size={12} />
+                                        Edit
+                                      </button>
+                                    )}
+                                      {onUndoSale && (
+                                        <button
+                                          onClick={() => setUndoConfirmation({
+                                            transaction: itemTransaction,
+                                            itemName: accessory?.name || 'Deleted Item'
+                                          })}
+                                          disabled={undoingTxId === itemTransaction.id}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 disabled:cursor-wait disabled:opacity-60"
+                                          title={`Undo ${accessory?.name || 'sale item'} and restore it to stock`}
+                                        >
+                                          <RotateCcw size={12} />
+                                          {undoingTxId === itemTransaction.id ? 'Undoing…' : 'Undo'}
+                                        </button>
+                                      )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         </td>
                       )}
@@ -407,7 +453,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
               <tfoot>
                 <tr className="bg-brand-darkest/80 border-t-2 border-brand-cyan/30">
                   <td colSpan={4} className="p-4 text-brand-silver font-medium text-sm">
-                    Showing {filteredSales.length} sale{filteredSales.length !== 1 ? 's' : ''}
+                    Showing {filteredSaleGroups.length} bill{filteredSaleGroups.length !== 1 ? 's' : ''} ({filteredSales.length} item{filteredSales.length !== 1 ? 's' : ''})
                     {hasFilters ? ' (filtered)' : ''}
                   </td>
                   <td className="p-4 text-center text-brand-light font-bold text-sm">{totalUnitsSold}</td>
@@ -569,7 +615,7 @@ export const SoldHistory: React.FC<SoldHistoryProps> = ({
       {undoConfirmation && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-sm rounded-2xl border border-red-500/30 bg-brand-dark p-6 shadow-2xl">
-            <h3 className="text-xl font-medium text-brand-light">Undo this sale?</h3>
+            <h3 className="text-xl font-medium text-brand-light">Undo this sale item?</h3>
             <div className="mt-4 flex items-center gap-3">
               <AccessoryThumbnail
                 name={undoConfirmation.itemName}
